@@ -18,7 +18,8 @@ import { adminEnquiryService } from "../../../../api/Services/adminEnquiryServic
 import { getAdminStatusRecordLabel } from "../../../../utils/adminStatusConfirmation";
 import formatAdminEnquiryDateTime from "../../../../utils/formatAdminEnquiryDateTime";
 import { getCurrentUserId2 } from "../../../../utils/authUtils";
-
+import { fetchAllPages, downloadExcel } from "../../../../utils/exportToExcel";
+import ExportExcelButton from "../../../../components/common/ExportExcelButton";
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -81,8 +82,7 @@ const requestStatusOf = (item) => {
     item?.CN_status_id ??
     item?.cN_status_id ??
     item?.enquiry_status_id;
-  const statusName =
-    item?.statusName ?? item?.status ?? item?.enquiry_status;
+  const statusName = item?.statusName ?? item?.status ?? item?.enquiry_status;
   if (statusName) return String(statusName);
   if (statusId != null && REQUEST_STATUS_LABELS[Number(statusId)])
     return REQUEST_STATUS_LABELS[Number(statusId)];
@@ -135,15 +135,31 @@ const COLUMNS = [
 /* Visible table columns. */
 const TABLE_COLUMNS = [
   { key: "srNo", label: "Sr.No", width: "55px", minWidth: "50px" },
-  { key: "requestId", label: "Contact Enquiry ID", width: "190px", minWidth: "130px" },
-    { key: "statusName", label: "Request Status", width: "150px", minWidth: "110px" },
+  {
+    key: "requestId",
+    label: "Contact Enquiry ID",
+    width: "190px",
+    minWidth: "130px",
+  },
+  {
+    key: "statusName",
+    label: "Request Status",
+    width: "150px",
+    minWidth: "110px",
+  },
   { key: "createdAt", label: "Submitted", width: "160px", minWidth: "120px" },
   { key: "name", label: "Name", width: "170px", minWidth: "140px" },
   { key: "email", label: "Email", width: "220px", minWidth: "160px" },
   { key: "mobile", label: "Mobile", width: "130px", minWidth: "100px" },
   { key: "subject", label: "Subject", width: "200px", minWidth: "150px" },
 
-  { key: "actions", label: "Actions", width: "70px", minWidth: "30px", sticky: true },
+  {
+    key: "actions",
+    label: "Actions",
+    width: "70px",
+    minWidth: "30px",
+    sticky: true,
+  },
 ];
 
 const TABLE_COL_COUNT = TABLE_COLUMNS.length;
@@ -216,6 +232,7 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
 
   const bodyScrollRef = useRef(null);
   const statusPushedRef = useRef(new Set());
@@ -269,6 +286,83 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
     }
   }, [load, refreshing, setToast]);
 
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const search = query.search.trim();
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: (pageNo, size) =>
+          adminEnquiryService.list(formType, pageNo, size, search || undefined),
+        mapRow: (item) => toListRow(item, cfg, 0),
+      });
+
+      // Apply the same search the table uses, across all fetched records
+      const q = search.toLowerCase();
+      const matched = q
+        ? allRows.filter((r) =>
+            COLUMNS.some((c) =>
+              String(r[c.key] ?? "")
+                .toLowerCase()
+                .includes(q),
+            ),
+          )
+        : allRows;
+
+      if (matched.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No contact enquiries to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((r) => ({
+        requestId: r.requestId ?? "",
+        statusName: r.statusName ?? "",
+        submittedAt: formatAdminEnquiryDateTime(r.createdAt),
+        name: r.name ?? "",
+        email: r.email ?? "",
+        mobile: r.mobile ?? "",
+        subject: r.subject ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Contact Enquiry ID", key: "requestId", width: 22 },
+          { header: "Request Status", key: "statusName", width: 16 },
+          { header: "Submitted", key: "submittedAt", width: 20 },
+          { header: "Name", key: "name", width: 25 },
+          { header: "Email", key: "email", width: 32 },
+          { header: "Mobile", key: "mobile", width: 16 },
+          { header: "Subject", key: "subject", width: 30 },
+        ],
+        rows,
+        sheetName: "Contact Enquiries",
+        fileName: `ishraq-contact-enquiries${search ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} enquir${rows.length === 1 ? "y" : "ies"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: err?.message || "Unable to export contact enquiries.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
   const handleView = useCallback(
     async (row) => {
       const enquiryId = row.id;
@@ -324,8 +418,7 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
   /* --------------------------- FILTERED + SORTED --------------------------- */
 
   const isRowNew = (row) =>
-    isNewStatus(row, row.statusName) ||
-    Number(requestStatusIdOf(row)) === 1;
+    isNewStatus(row, row.statusName) || Number(requestStatusIdOf(row)) === 1;
 
   const sortedRows = useMemo(() => {
     const q = query.search.trim().toLowerCase();
@@ -481,6 +574,11 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
                   {refreshing ? "Refreshing..." : "Refresh"}
                 </span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -512,7 +610,10 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
           >
             <colgroup>
               {TABLE_COLUMNS.map((c) => (
-                <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                <col
+                  key={c.key}
+                  style={{ width: c.width, minWidth: c.minWidth }}
+                />
               ))}
             </colgroup>
 
@@ -535,7 +636,10 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={TABLE_COL_COUNT} className="px-4 py-12 text-center">
+                  <td
+                    colSpan={TABLE_COL_COUNT}
+                    className="px-4 py-12 text-center"
+                  >
                     <div className="flex flex-col items-center">
                       <span
                         aria-hidden="true"
@@ -568,14 +672,18 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
                   return (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className={`js-row group transition-colors ${
                         rowIsNew
                           ? "js-row-new bg-yellow-100/70 hover:bg-yellow-100"
                           : "even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                       }`}
                     >
-                      <td className={`${td} tabular-nums`}>{start + index + 1}</td>
+                      <td className={`${td} tabular-nums`}>
+                        {start + index + 1}
+                      </td>
 
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 flex-col">
@@ -584,7 +692,7 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
                           </span>
                         </span>
                       </td>
-                        <td className={`${td} whitespace-nowrap`}>
+                      <td className={`${td} whitespace-nowrap`}>
                         <span
                           className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${reqTone.badge} ${
                             rowIsNew ? "js-badge-new" : ""
@@ -593,7 +701,7 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
                           {row.statusName || "-"}
                         </span>
                       </td>
-                      
+
                       <td className={`${td} whitespace-nowrap tabular-nums`}>
                         <span className="text-[12px] sm:text-[14px]">
                           {formatAdminEnquiryDateTime(row.createdAt)}
@@ -637,9 +745,6 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
                         </span>
                       </td>
 
-                    
-
-
                       <td className={stickyActionsCell}>
                         <div className="flex items-center justify-center">
                           <button
@@ -673,7 +778,8 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
               <strong className="font-semibold text-[#53677f]">
                 {Math.min(start + pageSize, count)}
               </strong>{" "}
-              of <strong className="font-semibold text-[#53677f]">{count}</strong>{" "}
+              of{" "}
+              <strong className="font-semibold text-[#53677f]">{count}</strong>{" "}
               entries
             </span>
             <label className="flex items-center gap-1.5">
@@ -695,7 +801,10 @@ const ContactEnquiryList = ({ formType = "contact" }) => {
             </label>
           </div>
 
-          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
+          <nav
+            aria-label="Pagination"
+            className="flex flex-wrap items-center gap-1"
+          >
             <button
               type="button"
               onClick={() => setPage(currentPage - 1)}

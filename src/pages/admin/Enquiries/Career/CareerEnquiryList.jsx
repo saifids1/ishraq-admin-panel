@@ -19,6 +19,9 @@ import { getAdminStatusRecordLabel } from "../../../../utils/adminStatusConfirma
 import formatAdminEnquiryDateTime from "../../../../utils/formatAdminEnquiryDateTime";
 import { getCurrentUserId2 } from "../../../../utils/authUtils";
 
+import { exportListToExcel } from "../../../../utils/exportToExcel";
+import ExportExcelButton from "../../../../components/common/ExportExcelButton";
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -32,7 +35,7 @@ const TONES = {
 };
 
 const BADGE_BASE =
-  "inline-flex h-7 min-w-[96px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[15px] text-white ring-1 ring-inset whitespace-nowrap shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md";
+  "inline-flex h-7 w-[100px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[15px] text-white ring-1 ring-inset whitespace-nowrap shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md";
 
 const STATUS_TONES = { Active: "success", Inactive: "danger" };
 const toneOf = (v) => TONES[STATUS_TONES[v]] ?? TONES.neutral;
@@ -208,6 +211,7 @@ const CareerEnquiryList = ({ formType = "career" }) => {
   const [pageSize, setPageSize] = useState(10);
   const [totalRecords, setTotalRecords] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
+  const [exporting, setExporting] = useState(false);
 
   const [query, setQuery] = useState({
     search: "",
@@ -281,6 +285,80 @@ const CareerEnquiryList = ({ formType = "career" }) => {
     }
   }, [load, refreshing, setToast]);
 
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+const handleExportExcel = async () => {
+  if (exporting || loading) return;
+  setExporting(true);
+
+  try {
+    const count = await exportListToExcel({
+      fetchPage: async (pageNo, size) => {
+        const result = await adminEnquiryService.list(
+          formType,
+          pageNo,
+          size,
+          query.search,
+        );
+        const list = result?.data ?? [];
+        const total = result?.totalRecords ?? list.length;
+        return {
+          data: list,
+          totalPages:
+            result?.totalPages ?? Math.max(1, Math.ceil(total / size)),
+        };
+      },
+      mapRow: (item) => {
+        const row = toListRow(item, cfg, 0);
+        return {
+          requestId: row.requestId ?? "",
+          statusName: row.statusName ?? "",
+          submittedAt: formatAdminEnquiryDateTime(row.submittedAt),
+          name: row.name ?? "",
+          email: row.email ?? "",
+          mobile: row.mobile ?? "",
+          age: row.age ?? "",
+          qualification: readField(item, "CE_qualification") ?? "",
+          course: row.course ?? "",
+        };
+      },
+      columns: [
+        { header: "Sr.No", key: "__index", width: 8 },
+        { header: "Career Enquiry ID", key: "requestId", width: 22 },
+        { header: "Request Status", key: "statusName", width: 16 },
+        { header: "Submitted", key: "submittedAt", width: 20 },
+        { header: "Name", key: "name", width: 25 },
+        { header: "Gmail", key: "email", width: 32 },
+        { header: "Mobile", key: "mobile", width: 16 },
+        { header: "Age", key: "age", width: 8 },
+        { header: "Qualification", key: "qualification", width: 22 },
+        { header: "Career / Course", key: "course", width: 24 },
+      ],
+      sheetName: "Career Enquiries",
+      fileName: cfg.exportFileName.replace(/\.xlsx$/i, ""),
+      search: query.search.trim(),
+    });
+
+    if (count === 0) {
+      setToast({ id: Date.now(), tone: "warn", msg: "No enquiries to export." });
+      return;
+    }
+
+    setToast({
+      id: Date.now(),
+      tone: "ok",
+      msg: `Exported ${count} enquir${count === 1 ? "y" : "ies"} successfully.`,
+    });
+  } catch (err) {
+    setToast({
+      id: Date.now(),
+      tone: "err",
+      msg: err?.message || "Unable to export enquiries.",
+    });
+  } finally {
+    setExporting(false);
+  }
+};
   /* --------------------------- FILTERED + SORTED (single page) --------------------------- */
 
   const pageRows = useMemo(() => {
@@ -594,7 +672,7 @@ const CareerEnquiryList = ({ formType = "career" }) => {
                       </td>
                        <td className={`${td} whitespace-nowrap`}>
                         <span
-                          className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${reqTone.badge} ${
+                          className={`${BADGE_BASE} !h-6 w-[90px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${reqTone.badge} ${
                             rowIsNew ? "js-badge-new" : ""
                           }`}
                         >

@@ -24,6 +24,12 @@ import { getAdminStatusRecordLabel } from "../../../../utils/adminStatusConfirma
 import formatAdminEnquiryDateTime from "../../../../utils/formatAdminEnquiryDateTime";
 import { getCurrentUserId2 } from "../../../../utils/authUtils";
 
+import {
+  fetchAllPages,
+  downloadExcel,
+} from "../../../../utils/exportToExcel";
+import ExportExcelButton from "../../../../components/common/ExportExcelButton";
+
 /* ------------------------------ HELPERS ------------------------------ */
 
 const readField = (item, key) => {
@@ -156,13 +162,24 @@ const isNewStatus = (item, statusName) => {
 const TABLE_COLUMNS = [
   { key: "srNo", label: "Sr.No", width: "55px", minWidth: "50px" },
   { key: "requestId", label: "Feedback ID", width: "170px", minWidth: "130px" },
-  { key: "statusName", label: "Request Status", width: "120px", minWidth: "100px" },
+  {
+    key: "statusName",
+    label: "Request Status",
+    width: "120px",
+    minWidth: "100px",
+  },
   { key: "submittedAt", label: "Submitted", width: "160px", minWidth: "120px" },
   { key: "name", label: "Name", width: "200px", minWidth: "150px" },
   { key: "contact", label: "Contact", width: "100px", minWidth: "70px" },
   { key: "userType", label: "User Type", width: "90px", minWidth: "70px" },
   { key: "rating", label: "Rating", width: "60px", minWidth: "30px" },
-  { key: "actions", label: "Actions", width: "70px", minWidth: "30px", sticky: true },
+  {
+    key: "actions",
+    label: "Actions",
+    width: "70px",
+    minWidth: "30px",
+    sticky: true,
+  },
 ];
 
 const TABLE_COL_COUNT = TABLE_COLUMNS.length;
@@ -227,6 +244,7 @@ const FeedbackList = ({ formType = "feedback" }) => {
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
 
   const bodyScrollRef = useRef(null);
   const statusPushedRef = useRef(new Set());
@@ -287,6 +305,84 @@ const FeedbackList = ({ formType = "feedback" }) => {
       setRefreshing(false);
     }
   }, [load, refreshing, setToast]);
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const search = query.search.trim();
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: (pageNo, size) =>
+          adminEnquiryService.list(formType, pageNo, size, search || undefined),
+        mapRow: (item) => toListRow(item, cfg, 0),
+      });
+
+      // Apply the same search the table uses, across every field of each record
+      const q = search.toLowerCase();
+      const matched = q
+        ? allRows.filter((row) =>
+            Object.values(row).some(
+              (value) =>
+                (typeof value === "string" || typeof value === "number") &&
+                String(value).toLowerCase().includes(q),
+            ),
+          )
+        : allRows;
+
+      if (matched.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No feedback to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((r) => ({
+        requestId: r.requestId ?? "",
+        statusName: r.statusName ?? "",
+        submittedAt: formatAdminEnquiryDateTime(r.submittedAt),
+        name: r.name ?? "",
+        contact: r.contact ?? "",
+        userType: r.userType ?? "",
+        rating: r.rating ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Feedback ID", key: "requestId", width: 22 },
+          { header: "Request Status", key: "statusName", width: 16 },
+          { header: "Submitted", key: "submittedAt", width: 20 },
+          { header: "Name", key: "name", width: 25 },
+          { header: "Contact", key: "contact", width: 18 },
+          { header: "User Type", key: "userType", width: 16 },
+          { header: "Rating", key: "rating", width: 10 },
+        ],
+        rows,
+        sheetName: "Feedback",
+        fileName: `${cfg.exportFileName}${search ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} feedback record${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: err?.message || "Unable to export feedback.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleView = useCallback(
     async (row) => {
@@ -358,17 +454,7 @@ const FeedbackList = ({ formType = "feedback" }) => {
   const currentPage = Math.min(page, totalPagesLocal);
   const start = (currentPage - 1) * pageSize;
   const searchText = query.search.trim().toLowerCase();
-  const pageRows = (
-    searchText
-      ? sortedRows.filter((row) =>
-          Object.values(row).some(
-            (value) =>
-              (typeof value === "string" || typeof value === "number") &&
-              String(value).toLowerCase().includes(searchText),
-          ),
-        )
-      : sortedRows
-  ).slice(start, start + pageSize);
+  const pageRows = sortedRows;
 
   const pageNumbers = useMemo(() => {
     const win = 5;
@@ -485,6 +571,11 @@ const FeedbackList = ({ formType = "feedback" }) => {
                   {refreshing ? "Refreshing..." : "Refresh"}
                 </span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -516,7 +607,10 @@ const FeedbackList = ({ formType = "feedback" }) => {
           >
             <colgroup>
               {TABLE_COLUMNS.map((c) => (
-                <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                <col
+                  key={c.key}
+                  style={{ width: c.width, minWidth: c.minWidth }}
+                />
               ))}
             </colgroup>
 
@@ -539,7 +633,10 @@ const FeedbackList = ({ formType = "feedback" }) => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={TABLE_COL_COUNT} className="px-4 py-12 text-center">
+                  <td
+                    colSpan={TABLE_COL_COUNT}
+                    className="px-4 py-12 text-center"
+                  >
                     <div className="flex flex-col items-center">
                       <span
                         aria-hidden="true"
@@ -572,14 +669,18 @@ const FeedbackList = ({ formType = "feedback" }) => {
                   return (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className={`js-row group transition-colors ${
                         rowIsNew
                           ? "js-row-new bg-yellow-100/70 hover:bg-yellow-100"
                           : "even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                       }`}
                     >
-                      <td className={`${td} tabular-nums`}>{start + index + 1}</td>
+                      <td className={`${td} tabular-nums`}>
+                        {start + index + 1}
+                      </td>
 
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 flex-col">
@@ -588,7 +689,7 @@ const FeedbackList = ({ formType = "feedback" }) => {
                           </span>
                         </span>
                       </td>
-                        <td className={`${td} whitespace-nowrap`}>
+                      <td className={`${td} whitespace-nowrap`}>
                         <span
                           className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${reqTone.badge} ${
                             rowIsNew ? "js-badge-new" : ""
@@ -597,7 +698,7 @@ const FeedbackList = ({ formType = "feedback" }) => {
                           {row.statusName || "-"}
                         </span>
                       </td>
-                      
+
                       <td className={`${td} whitespace-nowrap tabular-nums`}>
                         <span className="text-[12px] sm:text-[14px]">
                           {formatAdminEnquiryDateTime(row.submittedAt)}
@@ -624,14 +725,11 @@ const FeedbackList = ({ formType = "feedback" }) => {
                         </span>
                       </td>
 
-                    
-
                       <td className={`${td} whitespace-nowrap tabular-nums`}>
                         <span className="text-[12px] sm:text-[14px]">
                           {row.rating ?? "-"}
                         </span>
                       </td>
-
 
                       <td className={stickyActionsCell}>
                         <div className="flex items-center justify-center gap-1 sm:gap-2">
@@ -642,8 +740,16 @@ const FeedbackList = ({ formType = "feedback" }) => {
                             onClick={() => handleView(row)}
                             className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 sm:h-7 sm:w-7"
                           >
-                            <ChevronsRight size={13} strokeWidth={2.2} className="sm:hidden" />
-                            <ChevronsRight size={14} strokeWidth={2.2} className="hidden sm:block" />
+                            <ChevronsRight
+                              size={13}
+                              strokeWidth={2.2}
+                              className="sm:hidden"
+                            />
+                            <ChevronsRight
+                              size={14}
+                              strokeWidth={2.2}
+                              className="hidden sm:block"
+                            />
                           </button>
 
                           {/* <button
@@ -711,7 +817,8 @@ const FeedbackList = ({ formType = "feedback" }) => {
               <strong className="font-semibold text-[#53677f]">
                 {Math.min(start + pageSize, count)}
               </strong>{" "}
-              of <strong className="font-semibold text-[#53677f]">{count}</strong>{" "}
+              of{" "}
+              <strong className="font-semibold text-[#53677f]">{count}</strong>{" "}
               entries
             </span>
             <label className="flex items-center gap-1.5">
@@ -733,7 +840,10 @@ const FeedbackList = ({ formType = "feedback" }) => {
             </label>
           </div>
 
-          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
+          <nav
+            aria-label="Pagination"
+            className="flex flex-wrap items-center gap-1"
+          >
             <button
               type="button"
               onClick={() => setPage(currentPage - 1)}

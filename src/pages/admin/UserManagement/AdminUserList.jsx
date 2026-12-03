@@ -19,6 +19,9 @@ import {
 } from "../../../api/Services/userManagementService";
 import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmation";
 
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -104,6 +107,7 @@ const AdminUserList = () => {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
 
   // Track which row's roles are expanded (by row id).
   const [expandedRoles, setExpandedRoles] = useState(() => new Set());
@@ -189,6 +193,92 @@ const AdminUserList = () => {
     }
   }, [fetchPage, pageSize, refreshing]);
 
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const q = query.search.trim().toLowerCase();
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const res = await getUsers({ pageNo, pageSize: size });
+          const list = Array.isArray(res?.data) ? res.data : [];
+          const total = res?.totalRecords ?? list.length;
+          return {
+            data: list,
+            totalPages: res?.totalPages ?? Math.max(1, Math.ceil(total / size)),
+          };
+        },
+        mapRow: (item) => toListRow(item, 0),
+      });
+
+      // Apply the same search and status filters the table uses, across all pages
+      const matched = allRows.filter((u) => {
+        if (
+          q &&
+          !["adminId", "fullName", "email", "mobile", "designation"].some((k) =>
+            String(u[k] ?? "")
+              .toLowerCase()
+              .includes(q),
+          )
+        )
+          return false;
+        if (query.status !== "All" && u.status !== query.status) return false;
+        return true;
+      });
+
+      if (matched.length === 0) {
+        setToast({ id: Date.now(), tone: "warn", msg: "No users to export." });
+        return;
+      }
+
+      const rows = matched.map((u) => ({
+        adminId: u.adminId ?? "",
+        fullName: u.fullName ?? "",
+        email: u.email ?? "",
+        roles: u.roles.map(roleLabel).join(", "),
+        status: u.status ?? "",
+        mobile: u.mobile ?? "",
+        designation: u.designation ?? "",
+      }));
+
+      const statusSuffix =
+        query.status !== "All" ? `-${query.status.toLowerCase()}` : "";
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Admin ID", key: "adminId", width: 18 },
+          { header: "Full Name", key: "fullName", width: 25 },
+          { header: "Email", key: "email", width: 32 },
+          { header: "Roles", key: "roles", width: 45 },
+          { header: "Status", key: "status", width: 12 },
+          { header: "Mobile", key: "mobile", width: 16 },
+          { header: "Designation", key: "designation", width: 24 },
+        ],
+        rows,
+        sheetName: "Admin Users",
+        fileName: `admin-users${statusSuffix}${q ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} user${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export users.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
   /* --------------------------- FILTER (current page) --------------------------- */
 
   const filteredRows = useMemo(() => {
@@ -298,7 +388,10 @@ const AdminUserList = () => {
 
     if (labels.length === 1) {
       return (
-        <span className="block truncate text-[12px] sm:text-[14px]" title={labels[0]}>
+        <span
+          className="block truncate text-[12px] sm:text-[14px]"
+          title={labels[0]}
+        >
           {labels[0]}
         </span>
       );
@@ -443,6 +536,11 @@ const AdminUserList = () => {
                 />
                 <span>Add</span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -506,7 +604,10 @@ const AdminUserList = () => {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={COL_SPAN_ALL} className="px-4 py-12 text-center">
+                    <td
+                      colSpan={COL_SPAN_ALL}
+                      className="px-4 py-12 text-center"
+                    >
                       <div className="flex flex-col items-center">
                         <span
                           aria-hidden="true"
@@ -536,10 +637,14 @@ const AdminUserList = () => {
                   filteredRows.map((row, index) => (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                     >
-                      <td className={`${td} tabular-nums align-top`}>{row.srNo}</td>
+                      <td className={`${td} tabular-nums align-top`}>
+                        {row.srNo}
+                      </td>
 
                       <td className={`${td} whitespace-nowrap align-top`}>
                         <span className="block truncate font-medium text-slate-900">

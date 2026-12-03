@@ -28,6 +28,9 @@ import instituteTypeApi from "../../../api/Services/instituteTypeApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmation";
 
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import  ExportExcelButton from "../../../components/common/ExportExcelButton";
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -252,6 +255,7 @@ const parseDashboardResponse = (response) => {
 
 const JobRequirementList = () => {
   const navigate = useNavigate();
+   const [exporting, setExporting] = useState(false);
 
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -402,6 +406,93 @@ const JobRequirementList = () => {
       setRefreshing(false);
     }
   }, [load, refreshing, loadDashboard]);
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+const handleExportExcel = async () => {
+  if (exporting || loading) return;
+  setExporting(true);
+
+  const search = query.search.trim();
+
+  // Mirrors the params used in `load` so the export matches the filtered table
+  const buildParams = (pageNo, size) => {
+    const params = { pageNo, pageSize: size, JQ_is_CreatedByAdmin: false };
+    if (search) params.search = search;
+    if (query.isActive !== "All") params.isActive = query.isActive === "Active";
+    if (query.jobRoleId) params.JQ_job_role_id = Number(query.jobRoleId);
+    if (query.instituteTypeId)
+      params.JQ_institute_type_id = Number(query.instituteTypeId);
+    if (query.jobCategoryId)
+      params.JQ_job_category_id = Number(query.jobCategoryId);
+    return params;
+  };
+
+  try {
+    const allRows = await fetchAllPages({
+      fetchPage: async (pageNo, size) => {
+        const response = await jobRequirementApi.getAll(buildParams(pageNo, size));
+        const { list, totalPages: pages, totalRecords: total } =
+          parseListResponse(response);
+        return {
+          data: list,
+          totalPages: pages || Math.max(1, Math.ceil(total / size)),
+        };
+      },
+      mapRow: (item) => toListRow(item, 0),
+    });
+
+    if (allRows.length === 0) {
+      setToast({ id: Date.now(), tone: "warn", msg: "No job requirements to export." });
+      return;
+    }
+
+    const rows = allRows.map((r) => ({
+      requestId: r.requestId ?? "",
+      organizationName: r.organizationName ?? "",
+      position: r.position ?? "",
+      status: r.status ?? "",
+      requirementStatus: r.requirementStatus ?? "",
+      jobCategory: r.jobCategory ?? "",
+      vacancies: r.vacancies ?? 0,
+      applicants: Number(r.applicants || 0),
+    }));
+
+    const statusSuffix =
+      query.isActive !== "All" ? `-${query.isActive.toLowerCase()}` : "";
+
+    downloadExcel({
+      columns: [
+        { header: "Sr.No", key: "__index", width: 8 },
+        { header: "Job Request ID", key: "requestId", width: 22 },
+        { header: "Organization", key: "organizationName", width: 30 },
+        { header: "Position", key: "position", width: 28 },
+        { header: "Status", key: "status", width: 12 },
+        { header: "Requirement Status", key: "requirementStatus", width: 20 },
+        { header: "Job Category", key: "jobCategory", width: 24 },
+        { header: "Vacancies", key: "vacancies", width: 12 },
+        { header: "Applicants", key: "applicants", width: 12 },
+      ],
+      rows,
+      sheetName: "Job Requirements",
+      fileName: `job-requirements${statusSuffix}${search ? "-filtered" : ""}`,
+    });
+
+    setToast({
+      id: Date.now(),
+      tone: "ok",
+      msg: `Exported ${rows.length} job requirement${rows.length === 1 ? "" : "s"} successfully.`,
+    });
+  } catch (err) {
+    setToast({
+      id: Date.now(),
+      tone: "err",
+      msg: getApiErrorMessage(err) || "Unable to export job requirements.",
+    });
+  } finally {
+    setExporting(false);
+  }
+};
 
   /* --------------------------- STATS --------------------------- */
 
@@ -683,6 +774,11 @@ const JobRequirementList = () => {
                 />
                 <span>Add</span>
               </button>
+               <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>

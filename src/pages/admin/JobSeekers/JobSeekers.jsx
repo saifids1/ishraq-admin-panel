@@ -22,6 +22,9 @@ import jobseekerApi from "../../../api/Services/adjobseekerApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmation";
 
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
+
 /* ------------------------------ HELPERS ------------------------------ */
 
 const CATEGORY_STYLE = {
@@ -180,6 +183,7 @@ const JobSeekerList = () => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const [dashboard, setDashboard] = useState({ ...EMPTY_DASHBOARD });
 
@@ -313,6 +317,90 @@ const JobSeekerList = () => {
       setRefreshing(false);
     }
   }, [pageSize, refreshing, loadDashboard]);
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const search = debouncedSearch;
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await jobseekerApi.getAll({
+            pageNo,
+            pageSize: size,
+            search: search || undefined,
+            status: query.status !== "All" ? query.status : undefined,
+          });
+          const {
+            list,
+            totalPages: pages,
+            totalRecords: total,
+          } = parseListResponse(response, size);
+          return {
+            data: list,
+            totalPages: pages || Math.max(1, Math.ceil(total / size)),
+          };
+        },
+        mapRow: (item) => toListRow(item, 0),
+      });
+
+      if (allRows.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No jobseekers to export.",
+        });
+        return;
+      }
+
+      const rows = allRows.map((r) => ({
+        jobSeekerId: r.jobSeekerId ?? "",
+        fullName: r.fullName ?? "",
+        jobCategory: r.jobCategory ?? "",
+        status: r.status ?? "",
+        experience: r.experience ?? 0,
+        email: r.email ?? "",
+        mobile: r.mobile ?? "",
+      }));
+
+      const statusSuffix =
+        query.status !== "All" ? `-${query.status.toLowerCase()}` : "";
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "JobSeeker ID", key: "jobSeekerId", width: 26 },
+          { header: "Full Name", key: "fullName", width: 25 },
+          { header: "Job Category", key: "jobCategory", width: 24 },
+          { header: "Status", key: "status", width: 12 },
+          { header: "Experience", key: "experience", width: 12 },
+          { header: "Email", key: "email", width: 32 },
+          { header: "Mobile", key: "mobile", width: 16 },
+        ],
+        rows,
+        sheetName: "Jobseekers",
+        fileName: `jobseekers${statusSuffix}${search ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} jobseeker${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export jobseekers.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   /* --------------------------- STATS --------------------------- */
 
@@ -504,7 +592,6 @@ const JobSeekerList = () => {
       <StatCardGrid items={stats} />
 
       <div className="mx-auto w-full min-w-0 max-w-[1400px] rounded-[14px] border border-[#e2e8ee] bg-white p-2.5 text-[#1e2b36] shadow-[0_1px_2px_rgba(30,43,54,0.05),0_12px_28px_-16px_rgba(44,107,138,0.35)] sm:p-4 lg:px-5">
-        
         {/* HEADER - Responsive, stays in 1 row on desktop */}
         <div className="mb-4 flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <h1 className="m-0 text-[22px] font-extrabold tracking-tight text-[#2c6b8a] sm:text-[26px]">
@@ -560,7 +647,9 @@ const JobSeekerList = () => {
                     refreshing ? "animate-spin" : "group-hover:rotate-90"
                   }`}
                 />
-                <span className="inline">{refreshing ? "Refreshing..." : "Refresh"}</span>
+                <span className="inline">
+                  {refreshing ? "Refreshing..." : "Refresh"}
+                </span>
               </button>
 
               <button
@@ -576,6 +665,11 @@ const JobSeekerList = () => {
                 />
                 <span className="inline">Add</span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -611,20 +705,41 @@ const JobSeekerList = () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col" className={thClass}>Sr.No</th>
-                  <th scope="col" className={thClass}>JobSeeker ID</th>
-                  <th scope="col" className={thClass}>Full Name</th>
-                  <th scope="col" className={thClass}>Job Category</th>
-                  <th scope="col" className={thClass}>Status</th>
-                  <th scope="col" className={thClass}>Experience</th>
-                  <th scope="col" className={thClass}>Email</th>
-                  <th scope="col" className={thClass}>Mobile</th>
-                  <th scope="col" className={stickyActionsHead}>Actions</th>
+                  <th scope="col" className={thClass}>
+                    Sr.No
+                  </th>
+                  <th scope="col" className={thClass}>
+                    JobSeeker ID
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Full Name
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Job Category
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Status
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Experience
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Email
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Mobile
+                  </th>
+                  <th scope="col" className={stickyActionsHead}>
+                    Actions
+                  </th>
                 </tr>
               </thead>
             </table>
@@ -642,13 +757,19 @@ const JobSeekerList = () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={COL_SPAN_ALL} className="px-4 py-12 text-center">
+                    <td
+                      colSpan={COL_SPAN_ALL}
+                      className="px-4 py-12 text-center"
+                    >
                       <div className="flex flex-col items-center">
                         <span
                           aria-hidden="true"
@@ -678,46 +799,69 @@ const JobSeekerList = () => {
                   pageRows.map((row, index) => (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                     >
-                      <td className={`${td} tabular-nums`}>{start + index + 1}</td>
+                      <td className={`${td} tabular-nums`}>
+                        {start + index + 1}
+                      </td>
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium text-slate-900">{row.jobSeekerId || "-"}</span>
+                          <span className="truncate font-medium text-slate-900">
+                            {row.jobSeekerId || "-"}
+                          </span>
                         </span>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium text-slate-900">{row.fullName || "-"}</span>
+                          <span className="truncate font-medium text-slate-900">
+                            {row.fullName || "-"}
+                          </span>
                         </span>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
                         <span
                           title={row.jobCategory}
-                          className={`inline-flex h-7 max-w-[140px] items-center justify-center truncate rounded-md px-2 text-[12px] ring-1 ring-inset shadow-sm sm:text-[14px] ${CATEGORY_STYLE[row.jobCategory] || CATEGORY_STYLE.Other}`}
+                          className={`inline-flex h-7 w-[140px] items-center justify-center truncate rounded-md px-2 text-[12px] ring-1 ring-inset shadow-sm sm:text-[14px] ${CATEGORY_STYLE[row.jobCategory] || CATEGORY_STYLE.Other}`}
                         >
-                          <span className="truncate">{row.jobCategory || "-"}</span>
+                          <span className="truncate">
+                            {row.jobCategory || "-"}
+                          </span>
                         </span>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
-                        <span className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.status).badge}`}>
+                        <span
+                          className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.status).badge}`}
+                        >
                           {row.status || "-"}
                         </span>
                       </td>
-                      <td className={`${td} whitespace-nowrap text-center tabular-nums`}>
-                        <strong className="font-semibold text-center">{row.experience ?? 0}</strong>
+                      <td
+                        className={`${td} whitespace-nowrap text-center tabular-nums`}
+                      >
+                        <strong className="font-semibold text-center">
+                          {row.experience ?? 0}
+                        </strong>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
                         {row.email ? (
-                          <span className="block truncate text-[12px] sm:text-[14px]" title={row.email}>{row.email}</span>
+                          <span
+                            className="block truncate text-[12px] sm:text-[14px]"
+                            title={row.email}
+                          >
+                            {row.email}
+                          </span>
                         ) : (
                           <span className="text-[#9aa5b1]">-</span>
                         )}
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
                         {row.mobile ? (
-                          <span className="text-[12px] tabular-nums sm:text-[14px]">{row.mobile}</span>
+                          <span className="text-[12px] tabular-nums sm:text-[14px]">
+                            {row.mobile}
+                          </span>
                         ) : (
                           <span className="text-[#9aa5b1]">-</span>
                         )}
@@ -728,7 +872,9 @@ const JobSeekerList = () => {
                             type="button"
                             title={`View ${row.fullName || "Jobseeker"}`}
                             aria-label={`View ${row.fullName || "Jobseeker"}`}
-                            onClick={() => navigate(`/admin/jobseekers/${row.id}`)}
+                            onClick={() =>
+                              navigate(`/admin/jobseekers/${row.id}`)
+                            }
                             className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2"
                           >
                             <ChevronsRight size={14} strokeWidth={2.2} />
@@ -737,16 +883,34 @@ const JobSeekerList = () => {
                             type="button"
                             role="switch"
                             aria-checked={row.status === "Active"}
-                            aria-label={row.status === "Active" ? `Deactivate ${row.fullName || "Jobseeker"}` : `Activate ${row.fullName || "Jobseeker"}`}
-                            title={row.status === "Active" ? "Active. Click to deactivate" : "Not active. Click to activate"}
+                            aria-label={
+                              row.status === "Active"
+                                ? `Deactivate ${row.fullName || "Jobseeker"}`
+                                : `Activate ${row.fullName || "Jobseeker"}`
+                            }
+                            title={
+                              row.status === "Active"
+                                ? "Active. Click to deactivate"
+                                : "Not active. Click to activate"
+                            }
                             onClick={() => askToggle(row)}
                             className={`relative h-6 w-[38px] shrink-0 cursor-pointer rounded-full p-0.5 shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 sm:w-[42px] ${row.status === "Active" ? "bg-gradient-to-r from-[#16834f] to-[#2fc77e]" : "bg-gradient-to-r from-[#c8323f] to-[#ed626b]"}`}
                           >
-                            <span className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${row.status === "Active" ? "translate-x-[14px] sm:translate-x-[18px]" : "translate-x-0"}`}>
+                            <span
+                              className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${row.status === "Active" ? "translate-x-[14px] sm:translate-x-[18px]" : "translate-x-0"}`}
+                            >
                               {row.status === "Active" ? (
-                                <UserRoundCheck size={13} strokeWidth={2.7} className="text-emerald-700" />
+                                <UserRoundCheck
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-emerald-700"
+                                />
                               ) : (
-                                <UserRoundX size={13} strokeWidth={2.7} className="text-rose-700" />
+                                <UserRoundX
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-rose-700"
+                                />
                               )}
                             </span>
                           </button>

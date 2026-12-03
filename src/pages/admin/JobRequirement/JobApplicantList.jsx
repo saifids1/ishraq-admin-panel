@@ -11,6 +11,8 @@ import {
 import * as jobRequirementApi from "../../../api/jobRequirementApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 /* ------------------------------ HELPERS ------------------------------ */
 
@@ -32,6 +34,56 @@ const formatDate = (value) => {
   return `${dd}-${mm}-${d.getFullYear()}`;
 };
 
+const parseApplicationsResponse = (response, pageSize) => {
+  const root = response?.data ?? response;
+  const payload = root?.data ?? root?.Data ?? root;
+  const list = Array.isArray(payload)
+    ? payload
+    : (payload?.data ?? payload?.Data ?? []);
+  const totalRecords = Number(
+    root?.totalRecords ??
+      payload?.totalRecords ??
+      root?.totalCount ??
+      list.length,
+  );
+  const totalPages = Number(root?.totalPages ?? payload?.totalPages ?? 0);
+
+  return {
+    list,
+    totalRecords,
+    totalPages: totalPages || Math.max(1, Math.ceil(totalRecords / pageSize)),
+  };
+};
+
+const mapApplication = (app, jobdescId) => {
+  const jobseeker = app?.jobseeker ?? {};
+  const city = jobseeker?.city ?? {};
+  return {
+    id: app?.aP_application_id ?? app?.application_id ?? app?.id,
+    jobdescId: app?.aP_job_requirement_id ?? jobdescId,
+    applyId: app?.apply_Id ?? "-",
+    name: jobseeker?.jB_full_name ?? "-",
+    jobseekerNo: jobseeker?.jB_jobseeker_no ?? "-",
+    appliedAt: app?.aP_created_at ?? null,
+    mobile: jobseeker?.jB_mobile ?? "-",
+    email: jobseeker?.jB_email ?? "-",
+    qualification: jobseeker?.jB_highest_qualification ?? "-",
+    speciality: jobseeker?.jB_speciality ?? "-",
+    experience:
+      jobseeker?.jB_total_experience !== null &&
+      jobseeker?.jB_total_experience !== undefined
+        ? String(jobseeker.jB_total_experience)
+        : "-",
+    currentDesignation: jobseeker?.jB_current_designation ?? "-",
+    currentEmployer: jobseeker?.jB_current_employer ?? "-",
+    preferredLocation:
+      city?.ctM_CityName ??
+      jobseeker?.preferredLocation ??
+      jobseeker?.jB_preferred_location ??
+      "-",
+  };
+};
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -39,18 +91,53 @@ const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
 /* Visible table columns — Applied Date now sits right after Jobseeker No. */
 const TABLE_COLUMNS = [
   { key: "srNo", label: "Sr.No", width: "60px", minWidth: "50px" },
-  { key: "applyId", label: "Application ID", width: "170px", minWidth: "130px" },
+  {
+    key: "applyId",
+    label: "Application ID",
+    width: "170px",
+    minWidth: "130px",
+  },
   { key: "name", label: "Applicant Name", width: "200px", minWidth: "150px" },
-  { key: "jobseekerNo", label: "Jobseeker No.", width: "180px", minWidth: "140px" },
-  { key: "appliedAt", label: "Applied Date", width: "130px", minWidth: "100px" },
+  {
+    key: "jobseekerNo",
+    label: "Jobseeker No.",
+    width: "180px",
+    minWidth: "140px",
+  },
+  {
+    key: "appliedAt",
+    label: "Applied Date",
+    width: "130px",
+    minWidth: "100px",
+  },
   { key: "mobile", label: "Mobile Number", width: "140px", minWidth: "110px" },
   { key: "email", label: "Email", width: "230px", minWidth: "170px" },
-  { key: "qualification", label: "Qualification", width: "150px", minWidth: "110px" },
+  {
+    key: "qualification",
+    label: "Qualification",
+    width: "150px",
+    minWidth: "110px",
+  },
   { key: "speciality", label: "Speciality", width: "150px", minWidth: "110px" },
   { key: "experience", label: "Experience", width: "110px", minWidth: "85px" },
-  { key: "currentDesignation", label: "Current Designation", width: "170px", minWidth: "130px" },
-  { key: "currentEmployer", label: "Current Employer", width: "170px", minWidth: "130px" },
-  { key: "preferredLocation", label: "Preferred Location", width: "170px", minWidth: "130px" },
+  {
+    key: "currentDesignation",
+    label: "Current Designation",
+    width: "170px",
+    minWidth: "130px",
+  },
+  {
+    key: "currentEmployer",
+    label: "Current Employer",
+    width: "170px",
+    minWidth: "130px",
+  },
+  {
+    key: "preferredLocation",
+    label: "Preferred Location",
+    width: "170px",
+    minWidth: "130px",
+  },
   // { key: "actions", label: "Action", width: "100px" },
 ];
 
@@ -67,6 +154,7 @@ const JobApplicantList = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -92,53 +180,20 @@ const JobApplicantList = () => {
         pageNo: page,
         pageSize,
       });
+      const {
+        list,
+        totalRecords: total,
+        totalPages: pages,
+      } = parseApplicationsResponse(response, pageSize);
 
-      const root = response?.data ?? response;
-      const payload = root?.data ?? root?.Data ?? root;
-      const list = Array.isArray(payload)
-        ? payload
-        : (payload?.data ?? payload?.Data ?? []);
-
-      const rows = list.map((app, i) => {
-        const jobseeker = app?.jobseeker ?? {};
-        const city = jobseeker?.city ?? {};
-        return {
-          id: app?.aP_application_id ?? app?.application_id ?? app?.id,
-          jobdescId: app?.aP_job_requirement_id ?? jobdescId,
+      setApplicants(
+        list.map((app, i) => ({
+          ...mapApplication(app, jobdescId),
           srNo: (page - 1) * pageSize + i + 1,
-          applyId: app?.apply_Id ?? "-",
-          name: jobseeker?.jB_full_name ?? "-",
-          jobseekerNo: jobseeker?.jB_jobseeker_no ?? "-",
-          appliedAt: app?.aP_created_at ?? null,
-          mobile: jobseeker?.jB_mobile ?? "-",
-          email: jobseeker?.jB_email ?? "-",
-          qualification: jobseeker?.jB_highest_qualification ?? "-",
-          speciality: jobseeker?.jB_speciality ?? "-",
-          experience:
-            jobseeker?.jB_total_experience !== null &&
-            jobseeker?.jB_total_experience !== undefined
-              ? String(jobseeker.jB_total_experience)
-              : "-",
-          currentDesignation: jobseeker?.jB_current_designation ?? "-",
-          currentEmployer: jobseeker?.jB_current_employer ?? "-",
-          preferredLocation:
-            city?.ctM_CityName ??
-            jobseeker?.preferredLocation ??
-            jobseeker?.jB_preferred_location ??
-            "-",
-        };
-      });
-
-      setApplicants(rows);
-      setTotalRecords(
-        Number(
-          root?.totalRecords ??
-            payload?.totalRecords ??
-            root?.totalCount ??
-            list.length,
-        ),
+        })),
       );
-      setTotalPages(Number(root?.totalPages ?? payload?.totalPages ?? 0) || 1);
+      setTotalRecords(total);
+      setTotalPages(pages);
     } catch (err) {
       setApplicants([]);
       setTotalRecords(0);
@@ -164,6 +219,120 @@ const JobApplicantList = () => {
       setRefreshing(false);
     }
   }, [load, refreshing]);
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const search = query.search.trim().toLowerCase();
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await jobRequirementApi.getApplications(jobdescId, {
+            pageNo,
+            pageSize: size,
+          });
+          const {
+            list,
+            totalPages: pages,
+            totalRecords: total,
+          } = parseApplicationsResponse(response, size);
+          return { data: list, totalPages: pages };
+        },
+        mapRow: (app) => mapApplication(app, jobdescId),
+      });
+
+      // Apply the same search the table uses, across the same fields
+      const matched = search
+        ? allRows.filter((a) =>
+            [
+              a.applyId,
+              a.name,
+              a.jobseekerNo,
+              a.mobile,
+              a.email,
+              a.qualification,
+              a.speciality,
+              String(a.experience ?? ""),
+              a.currentDesignation,
+              a.currentEmployer,
+              a.preferredLocation,
+              formatDate(a.appliedAt),
+            ].some((v) =>
+              String(v ?? "")
+                .toLowerCase()
+                .includes(search),
+            ),
+          )
+        : allRows;
+
+      if (matched.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No applicants to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((a) => ({
+        applyId: a.applyId ?? "",
+        name: a.name ?? "",
+        jobseekerNo: a.jobseekerNo ?? "",
+        appliedAt: formatDate(a.appliedAt),
+        mobile: a.mobile ?? "",
+        email: a.email ?? "",
+        qualification: a.qualification ?? "",
+        speciality: a.speciality ?? "",
+        experience: a.experience ?? "",
+        currentDesignation: a.currentDesignation ?? "",
+        currentEmployer: a.currentEmployer ?? "",
+        preferredLocation: a.preferredLocation ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Application ID", key: "applyId", width: 22 },
+          { header: "Applicant Name", key: "name", width: 25 },
+          { header: "Jobseeker No.", key: "jobseekerNo", width: 24 },
+          { header: "Applied Date", key: "appliedAt", width: 14 },
+          { header: "Mobile Number", key: "mobile", width: 16 },
+          { header: "Email", key: "email", width: 32 },
+          { header: "Qualification", key: "qualification", width: 20 },
+          { header: "Speciality", key: "speciality", width: 20 },
+          { header: "Experience", key: "experience", width: 12 },
+          {
+            header: "Current Designation",
+            key: "currentDesignation",
+            width: 24,
+          },
+          { header: "Current Employer", key: "currentEmployer", width: 24 },
+          { header: "Preferred Location", key: "preferredLocation", width: 22 },
+        ],
+        rows,
+        sheetName: "Applicants",
+        fileName: `job-applicants-${jobdescId}${search ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} applicant${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export applicants.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   /* --------------------------- FILTERED ROWS --------------------------- */
 
@@ -300,6 +469,12 @@ const JobApplicantList = () => {
             </span>
           </button>
 
+          <ExportExcelButton
+            onClick={handleExportExcel}
+            exporting={exporting}
+            disabled={loading}
+          />
+
           {/* <button
             type="button"
             onClick={() => navigate(-1)}
@@ -337,7 +512,10 @@ const JobApplicantList = () => {
         >
           <colgroup>
             {TABLE_COLUMNS.map((c) => (
-              <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+              <col
+                key={c.key}
+                style={{ width: c.width, minWidth: c.minWidth }}
+              />
             ))}
           </colgroup>
 

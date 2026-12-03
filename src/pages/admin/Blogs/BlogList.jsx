@@ -20,6 +20,8 @@ import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmatio
 import blogApi from "../../../api/Services/blogApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 import { getCurrentUserId2 } from "../../../utils/authUtils";
+import { exportListToExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 /* ------------------------------ CONSTANTS ------------------------------ */
 
@@ -45,7 +47,11 @@ const TONES = {
   neutral: { badge: "bg-slate-500 ring-slate-600 shadow-slate-500/20" },
 };
 
-const STATUS_TONES = { Published: "success", Draft: "warning", Archived: "danger" };
+const STATUS_TONES = {
+  Published: "success",
+  Draft: "warning",
+  Archived: "danger",
+};
 
 const BADGE_BASE =
   "inline-flex h-7 min-w-[96px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[15px] text-white ring-1 ring-inset whitespace-nowrap shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md";
@@ -103,6 +109,7 @@ const BlogsList = () => {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
 
   /* --------------------------- FETCH --------------------------- */
 
@@ -155,6 +162,74 @@ const BlogsList = () => {
     const t = setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(t);
   }, [toast, setToast]);
+
+  /* ---------------------------- EXPORT TO EXCEL ---------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    const search = query.search.trim();
+    const status = query.status;
+
+    try {
+      const count = await exportListToExcel({
+        fetchPage: async (pageNo, pageSize) => {
+          const response = await blogApi.getAll({
+            PageNo: pageNo,
+            PageSize: pageSize,
+            Search: search,
+            ...(status !== "All" && { IsActive: status === "Published" }),
+          });
+
+          const list = response?.data?.data ?? [];
+          const total = response?.data?.totalRecords ?? list.length;
+
+          return {
+            data: list,
+            totalPages: Math.ceil(total / pageSize),
+          };
+        },
+        mapRow: (item) => ({
+          title: item.blog_Title ?? "",
+          topic: item.blogTypeName ?? "",
+          author: item.blog_Author ?? "",
+          date: formatDateTime(item.blog_Date),
+          status: item.isActive ? "Published" : "Archived",
+        }),
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Title", key: "title", width: 50 },
+          { header: "Topic", key: "topic", width: 25 },
+          { header: "Author", key: "author", width: 25 },
+          { header: "Date", key: "date", width: 14 },
+          { header: "Status", key: "status", width: 12 },
+        ],
+        sheetName: "Blogs",
+        fileName: status !== "All" ? `blogs-${status.toLowerCase()}` : "blogs",
+        search,
+      });
+
+      if (count === 0) {
+        setToast({ id: Date.now(), tone: "warn", msg: "No blogs to export." });
+        return;
+      }
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${count} blog${count === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export blogs.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   /* --------------------------- STATS --------------------------- */
 
@@ -366,6 +441,11 @@ const BlogsList = () => {
                 />
                 <span className="inline">Add</span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -394,30 +474,52 @@ const BlogsList = () => {
           <div className="common-scrollbar h-[360px] w-full min-w-0 overflow-auto rounded-lg border border-[#cbe1f4]">
             <table
               className="w-full table-fixed border-collapse text-[13px] sm:text-[15px]"
-              style={{ minWidth: `${COLUMNS.reduce((s, c) => s + parseInt(c.minWidth), 0)}px` }}
+              style={{
+                minWidth: `${COLUMNS.reduce((s, c) => s + parseInt(c.minWidth), 0)}px`,
+              }}
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
 
               <thead className="sticky top-0 z-30">
                 <tr>
-                  <th scope="col" className={thClass}>Sr.No</th>
-                  <th scope="col" className={thClass}>Title</th>
-                  <th scope="col" className={thClass}>Topic</th>
-                  <th scope="col" className={thClass}>Author</th>
-                  <th scope="col" className={thClass}>Date</th>
-                  <th scope="col" className={thClass}>Status</th>
-                  <th scope="col" className={stickyActionsHead}>Action</th>
+                  <th scope="col" className={thClass}>
+                    Sr.No
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Title
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Topic
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Author
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Date
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Status
+                  </th>
+                  <th scope="col" className={stickyActionsHead}>
+                    Action
+                  </th>
                 </tr>
               </thead>
 
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={COL_SPAN_ALL} className="px-4 py-12 text-center">
+                    <td
+                      colSpan={COL_SPAN_ALL}
+                      className="px-4 py-12 text-center"
+                    >
                       <div className="flex flex-col items-center">
                         <span
                           aria-hidden="true"
@@ -447,7 +549,9 @@ const BlogsList = () => {
                   pageRows.map((row, index) => (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                     >
                       <td className={`${td} tabular-nums`}>{row.srNo}</td>
@@ -466,7 +570,6 @@ const BlogsList = () => {
 
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 items-center gap-1.5">
-                        
                           <span className="truncate text-slate-900">
                             {row.author || "-"}
                           </span>
@@ -475,7 +578,6 @@ const BlogsList = () => {
 
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex items-center gap-1.5 text-[12px] tabular-nums sm:text-[14px]">
-                         
                           {formatDateTime(row.date)}
                         </span>
                       </td>
@@ -496,7 +598,9 @@ const BlogsList = () => {
                             type="button"
                             title={`View ${row.title || "Blog"}`}
                             aria-label={`View ${row.title || "Blog"}`}
-                            onClick={() => navigate(`/admin/blogs/${row.id}/view`)}
+                            onClick={() =>
+                              navigate(`/admin/blogs/${row.id}/view`)
+                            }
                             className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2"
                           >
                             <ChevronsRight size={14} strokeWidth={2.2} />
@@ -530,9 +634,17 @@ const BlogsList = () => {
                               }`}
                             >
                               {row.status === "Published" ? (
-                                <BookOpen size={13} strokeWidth={2.7} className="text-emerald-700" />
+                                <BookOpen
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-emerald-700"
+                                />
                               ) : (
-                                <FileText size={13} strokeWidth={2.7} className="text-rose-700" />
+                                <FileText
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-rose-700"
+                                />
                               )}
                             </span>
                           </button>
@@ -559,7 +671,9 @@ const BlogsList = () => {
                 {Math.min(start + pageSize, totalRecords)}
               </strong>{" "}
               of{" "}
-              <strong className="font-semibold text-[#53677f]">{totalRecords}</strong>{" "}
+              <strong className="font-semibold text-[#53677f]">
+                {totalRecords}
+              </strong>{" "}
               entries
             </span>
             <label className="flex items-center gap-1.5">
@@ -581,7 +695,10 @@ const BlogsList = () => {
             </label>
           </div>
 
-          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
+          <nav
+            aria-label="Pagination"
+            className="flex flex-wrap items-center gap-1"
+          >
             <button
               type="button"
               onClick={() => setPage(currentPage - 1)}

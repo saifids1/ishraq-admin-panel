@@ -19,6 +19,9 @@ import employerApi from "../../../api/Services/adminemployeelistApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmation";
 
+import { exportListToExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const INDUSTRY_STYLE = {
@@ -135,6 +138,8 @@ const EmployerList = () => {
   const [totalRecords, setTotalRecords] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
 
+  const [exporting, setExporting] = useState(false);
+
   const [query, setQuery] = useState({ search: "", status: "All" });
 
   // Debounced search used for the API request
@@ -180,8 +185,11 @@ const EmployerList = () => {
         search: debouncedSearch || undefined,
         status: query.status !== "All" ? query.status : undefined,
       });
-      const { list, totalRecords: total, totalPages: pages } =
-        parseListResponse(response, size);
+      const {
+        list,
+        totalRecords: total,
+        totalPages: pages,
+      } = parseListResponse(response, size);
       return {
         rows: list.map((item, index) =>
           toListRow(item, (pageNo - 1) * size + index + 1),
@@ -226,8 +234,11 @@ const EmployerList = () => {
     setPage(1);
     try {
       const response = await employerApi.getAll({ pageNo: 1, pageSize });
-      const { list, totalRecords: total, totalPages: pages } =
-        parseListResponse(response, pageSize);
+      const {
+        list,
+        totalRecords: total,
+        totalPages: pages,
+      } = parseListResponse(response, pageSize);
       setRows(list.map((item, index) => toListRow(item, index + 1)));
       setTotalRecords(total);
       setTotalPages(pages);
@@ -244,6 +255,77 @@ const EmployerList = () => {
     }
   }, [pageSize, refreshing, loadDashboard]);
 
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
+
+    try {
+      const count = await exportListToExcel({
+        fetchPage: async (pageNo, size) => {
+          const response = await employerApi.getAll({
+            pageNo,
+            pageSize: size,
+            search: debouncedSearch || undefined,
+            status: query.status !== "All" ? query.status : undefined,
+          });
+          const { list, totalPages } = parseListResponse(response, size);
+          return { data: list, totalPages };
+        },
+        mapRow: (item) => ({
+          employerId: item.eM_request_no ?? "",
+          companyName: item.eM_organization_name ?? "",
+          industry: item.instituteTypeName ?? "",
+          status: item.eM_is_active ? "Active" : "Inactive",
+          email: item.email ?? "",
+          mobile: item.mobile ?? "",
+          city: item.cityName ?? "",
+          state: item.stateName ?? "",
+        }),
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Employer ID", key: "employerId", width: 22 },
+          { header: "Company Name", key: "companyName", width: 35 },
+          { header: "Industry", key: "industry", width: 22 },
+          { header: "Status", key: "status", width: 12 },
+          { header: "Email", key: "email", width: 32 },
+          { header: "Mobile", key: "mobile", width: 16 },
+          { header: "City", key: "city", width: 18 },
+          { header: "State", key: "state", width: 18 },
+        ],
+        sheetName: "Employers",
+        fileName:
+          query.status !== "All"
+            ? `employers-${query.status.toLowerCase()}`
+            : "employers",
+        search: debouncedSearch,
+      });
+
+      if (count === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No employers to export.",
+        });
+        return;
+      }
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${count} employer${count === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export employers.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
   /* --------------------------- STATS --------------------------- */
 
   const stats = useMemo(() => {
@@ -467,6 +549,11 @@ const EmployerList = () => {
                 />
                 <span className="inline">Add</span>
               </button>
+              <ExportExcelButton
+                onClick={handleExportExcel}
+                exporting={exporting}
+                disabled={loading}
+              />
             </div>
           </div>
         </div>
@@ -480,7 +567,11 @@ const EmployerList = () => {
         {error && (
           <div className="mb-3 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             <span>{error}</span>
-            <button type="button" onClick={load} className="font-semibold underline">
+            <button
+              type="button"
+              onClick={load}
+              className="font-semibold underline"
+            >
               Retry
             </button>
           </div>
@@ -496,19 +587,38 @@ const EmployerList = () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col" className={thClass}>Sr.No</th>
-                  <th scope="col" className={thClass}>Employer ID</th>
-                  <th scope="col" className={thClass}>Company Name</th>
-                  <th scope="col" className={thClass}>Industry</th>
-                  <th scope="col" className={thClass}>Status</th>
-                  <th scope="col" className={thClass}>Email</th>
-                  <th scope="col" className={thClass}>Mobile</th>
-                  <th scope="col" className={stickyActionsHead}>Actions</th>
+                  <th scope="col" className={thClass}>
+                    Sr.No
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Employer ID
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Company Name
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Industry
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Status
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Email
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Mobile
+                  </th>
+                  <th scope="col" className={stickyActionsHead}>
+                    Actions
+                  </th>
                 </tr>
               </thead>
             </table>
@@ -522,13 +632,19 @@ const EmployerList = () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={COL_SPAN_ALL} className="px-4 py-12 text-center">
+                    <td
+                      colSpan={COL_SPAN_ALL}
+                      className="px-4 py-12 text-center"
+                    >
                       <div className="flex flex-col items-center">
                         <span
                           aria-hidden="true"
@@ -558,10 +674,14 @@ const EmployerList = () => {
                   pageRows.map((row, index) => (
                     <tr
                       key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
+                      style={{
+                        animationDelay: `${Math.min(index, 12) * 35}ms`,
+                      }}
                       className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
                     >
-                      <td className={`${td} tabular-nums`}>{start + index + 1}</td>
+                      <td className={`${td} tabular-nums`}>
+                        {start + index + 1}
+                      </td>
                       <td className={`${td} whitespace-nowrap`}>
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate font-medium text-slate-900">
@@ -579,11 +699,13 @@ const EmployerList = () => {
                       <td className={`${td} whitespace-nowrap`}>
                         <span
                           title={row.industry}
-                          className={`inline-flex h-7 max-w-[140px] items-center justify-center truncate rounded-md px-2 text-[12px] ring-1 ring-inset shadow-sm sm:text-[14px] ${
+                          className={`inline-flex h-7 w-[140px] items-center justify-center truncate rounded-md px-2 text-[12px] ring-1 ring-inset shadow-sm sm:text-[14px] ${
                             INDUSTRY_STYLE[row.industry] || INDUSTRY_STYLE.Other
                           }`}
                         >
-                          <span className="truncate">{row.industry || "-"}</span>
+                          <span className="truncate">
+                            {row.industry || "-"}
+                          </span>
                         </span>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
@@ -622,7 +744,9 @@ const EmployerList = () => {
                             type="button"
                             title={`View ${row.companyName || "Employer"}`}
                             aria-label={`View ${row.companyName || "Employer"}`}
-                            onClick={() => navigate(`/admin/employers/${row.id}`)}
+                            onClick={() =>
+                              navigate(`/admin/employers/${row.id}`)
+                            }
                             className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2"
                           >
                             <ChevronsRight size={14} strokeWidth={2.2} />
@@ -656,9 +780,17 @@ const EmployerList = () => {
                               }`}
                             >
                               {row.status === "Active" ? (
-                                <Building size={13} strokeWidth={2.7} className="text-emerald-700" />
+                                <Building
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-emerald-700"
+                                />
                               ) : (
-                                <Building2 size={13} strokeWidth={2.7} className="text-rose-700" />
+                                <Building2
+                                  size={13}
+                                  strokeWidth={2.7}
+                                  className="text-rose-700"
+                                />
                               )}
                             </span>
                           </button>
@@ -707,7 +839,10 @@ const EmployerList = () => {
             </label>
           </div>
 
-          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
+          <nav
+            aria-label="Pagination"
+            className="flex flex-wrap items-center gap-1"
+          >
             <button
               type="button"
               onClick={() => setPage(currentPage - 1)}
