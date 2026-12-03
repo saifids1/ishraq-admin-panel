@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import JobSeekerSidebar from "./JobSeekerSidebar";
 import JobSeekerHeader from "./JobSeekerHeader";
+import { StatusModalProvider } from "../../components/common/StatusModalProvider";
 
 const JobSeekerLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -27,10 +28,12 @@ const JobSeekerLayout = () => {
         {/* HEADER */}
         <JobSeekerHeader onMenuClick={() => setMobileOpen(true)} />
 
-        {/* PAGE CONTENT */}
-        <main className="min-w-0 flex-1 overflow-auto lg:p-3 p-2">
-          <Outlet />
-        </main>
+        <StatusModalProvider>
+          {/* PAGE CONTENT */}
+          <main className="min-w-0 flex-1 overflow-auto lg:p-3 p-2">
+            <Outlet />
+          </main>
+        </StatusModalProvider>
       </div>
     </div>
   );

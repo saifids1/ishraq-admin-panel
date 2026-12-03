@@ -11,10 +11,11 @@ import {
   Star,
 } from "lucide-react";
 
-import { StatCardGrid } from "../../../components/common/Dashboardkit";
 import { getFeedbackByUserId } from "../../../api/feedbackApi";
 import { getCurrentUserId2 } from "../../../utils/authUtils";
-
+import { useStatusToast } from "../../../components/common/StatusModalProvider";
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -82,6 +83,24 @@ const statusBadgeClass = (value) =>
       .toLowerCase()
   ] ?? "bg-slate-500 ring-slate-600 shadow-slate-500/20";
 
+const FEEDBACK_SEARCH_FIELDS = [
+  "name",
+  "contact",
+  "userType",
+  "requestNo",
+  "experience",
+];
+
+const matchesFeedbackSearch = (item, search) => {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return FEEDBACK_SEARCH_FIELDS.map((key) => item[key] ?? "")
+    .join(" ")
+    .toLowerCase()
+    .includes(query);
+};
+
 /* ------------------------------ COMPONENT ------------------------------ */
 
 const FeedbackList = () => {
@@ -96,6 +115,15 @@ const FeedbackList = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
   // Share an in-flight request between repeated effects for the same page.
   // This also avoids duplicate concurrent requests in React Strict Mode.
@@ -191,18 +219,10 @@ const FeedbackList = () => {
 
   /* --------------------------- SEARCH (current page) --------------------------- */
 
-  const filteredFeedback = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    if (!query) return feedback;
-
-    return feedback.filter((item) =>
-      [item.name, item.contact, item.userType, item.requestNo, item.experience]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [feedback, search]);
+  const filteredFeedback = useMemo(
+    () => feedback.filter((item) => matchesFeedbackSearch(item, search)),
+    [feedback, search],
+  );
 
   /* --------------------------- STATS --------------------------- */
 
@@ -275,6 +295,103 @@ const FeedbackList = () => {
 
   const refresh = () => {
     if (!loading) fetchFeedback({ force: true });
+  };
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+
+    if (userId === null || userId === undefined || userId === "") {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: "Unable to identify the logged-in user. Please log in again.",
+      });
+      return;
+    }
+
+    setExporting(true);
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          // getFeedbackByUserId returns the unwrapped body:
+          // { success, message, data: { totalPages, data: [...] } }
+          const response = await getFeedbackByUserId(userId, pageNo, size);
+
+          if (response?.success === false) {
+            throw new Error(response.message || "Unable to export feedback.");
+          }
+
+          const result = response?.data;
+          return {
+            data: Array.isArray(result?.data) ? result.data : [],
+            totalPages: Math.max(1, Number(result?.totalPages) || 1),
+          };
+        },
+        mapRow: (item) => mapFeedback(item),
+      });
+
+      const matched = allRows.filter((item) =>
+        matchesFeedbackSearch(item, search),
+      );
+
+      if (matched.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No feedback to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((item) => ({
+        requestNo: item.requestNo ?? "",
+        status: item.status ?? "",
+        createdAt: item.createdAt ?? "",
+        name: item.name ?? "",
+        contact: item.contact ?? "",
+        userType: item.userType ?? "",
+        rating: item.rating ?? 0,
+        experience: item.experience ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Request No.", key: "requestNo", width: 22 },
+          { header: "Status", key: "status", width: 14 },
+          { header: "Submit Date", key: "createdAt", width: 14 },
+          { header: "Full Name", key: "name", width: 25 },
+          { header: "Contact", key: "contact", width: 16 },
+          { header: "User Type", key: "userType", width: 16 },
+          { header: "Rating", key: "rating", width: 10 },
+          { header: "Overall Experience", key: "experience", width: 28 },
+        ],
+        rows,
+        sheetName: "Feedback",
+        fileName: `my-feedback${search.trim() ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} feedback record${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      console.error("Failed to export feedback:", err);
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg:
+          err?.response?.data?.message ||
+          err?.message ||
+          "Unable to export feedback.",
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   /* ---------------------------- STYLES ---------------------------- */
@@ -371,6 +488,11 @@ const FeedbackList = () => {
               />
               <span className="hidden sm:inline">Add Feedback</span>
             </button>
+            <ExportExcelButton
+              onClick={handleExportExcel}
+              exporting={exporting}
+              disabled={loading}
+            />
           </div>
         </div>
 
@@ -650,6 +772,27 @@ const FeedbackList = () => {
           </nav>
         </div>
       </div>
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
+        >
+          <span
+            className={`grid h-5 w-5 place-items-center rounded-full ${
+              toast.tone === "ok"
+                ? "bg-emerald-500"
+                : toast.tone === "warn"
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+            }`}
+          >
+            ✓
+          </span>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };

@@ -889,6 +889,17 @@ const JobSeekerDetails = ({ mode }) => {
     setSaving(true);
 
     try {
+      const upskillingPayload = upskillingDone
+        ? {
+            JB_upskilling_yes_no: true,
+            JB_upskilling_details: draft.upskillingDetails.trim(),
+            // JB_are_intrested is intentionally not sent when upskilling is done
+          }
+        : {
+            JB_upskilling_yes_no: false,
+            JB_upskilling_details: "",
+            JB_are_intrested: yesNoState(draft.interested) === "yes",
+          };
       const payload = {
         JB_jobseeker_id: Number(userId),
         JB_full_name: draft.fullName.trim(),
@@ -917,24 +928,16 @@ const JobSeekerDetails = ({ mode }) => {
           : "",
         JB_consent_given: toBoolean(draft.consentGiven),
         JB_updated_by: currentUserId,
-        jB_updated_by: currentUserId,
-        JB_upskilling_yes_no: upskillingDone,
-        JB_upskilling_details: upskillingDone
-          ? draft.upskillingDetails.trim()
-          : "",
-        JB_are_intrested: upskillingDone
-          ? null
-          : yesNoState(draft.interested) === "yes",
+        ...upskillingPayload,
       };
 
       const createdBy = Number(form.createdBy);
       if (Number.isInteger(createdBy) && createdBy > 0) {
         payload.JB_created_by = createdBy;
-        payload.jB_created_by = createdBy;
       }
-
       const formData = new FormData();
       Object.entries(payload).forEach(([key, value]) => {
+        if (value === null || value === undefined) return;
         formData.append(key, String(value));
       });
       if (uploadFile) {
@@ -1159,7 +1162,7 @@ const JobSeekerDetails = ({ mode }) => {
 
   const active = user.status === "Active";
 
-   const upskillState = yesNoState(
+  const upskillState = yesNoState(
     isEditing ? draft.upskillingYesNo : form.upskillingYesNo,
   );
   const interestedState = yesNoState(
@@ -1556,7 +1559,7 @@ const JobSeekerDetails = ({ mode }) => {
               )}
 
               {/* -------- Upskilling -------- */}
-                           {/* -------- Upskilling -------- */}
+              {/* -------- Upskilling -------- */}
               {tab === "upskilling" && (
                 <section className={SECTION_CARD}>
                   <div className={SECTION_BODY}>

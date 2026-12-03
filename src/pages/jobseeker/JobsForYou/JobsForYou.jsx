@@ -13,6 +13,10 @@ import { getJobsForJobseeker } from "../../../api/jobRequirementApi";
 import { getCurrentUserId } from "../../../utils/authUtils";
 import jobseekerApi from "../../../api/Services/adjobseekerApi";
 
+import { useStatusToast } from "../../../components/common/StatusModalProvider";
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
+
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
@@ -161,6 +165,16 @@ const SEARCH_FIELDS = [
   "department",
 ];
 
+const matchesJobSearch = (job, search) => {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return SEARCH_FIELDS.some((field) => {
+    const value = job[field];
+    return hasValue(value) && String(value).toLowerCase().includes(query);
+  });
+};
+
 /* ------------------------------ COMPONENT ------------------------------ */
 
 const JobsForYou = () => {
@@ -170,6 +184,8 @@ const JobsForYou = () => {
   const [search, setSearch] = useState("");
   const [jobs, setJobs] = useState([]);
   const [page, setPage] = useState(1);
+  const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
   const [pageSize, setPageSize] = useState(10);
   const [totalRecords, setTotalRecords] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -177,6 +193,12 @@ const JobsForYou = () => {
   const [reloadKey, setReloadKey] = useState(0);
 
   const headerScrollRef = useRef(null);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
   /* --------------------------- LOAD PROFILE (once) --------------------------- */
 
@@ -252,17 +274,10 @@ const JobsForYou = () => {
 
   /* --------------------------- SEARCH (current page) --------------------------- */
 
-  const filteredJobs = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return jobs;
-
-    return jobs.filter((job) =>
-      SEARCH_FIELDS.some((field) => {
-        const value = job[field];
-        return hasValue(value) && String(value).toLowerCase().includes(query);
-      }),
-    );
-  }, [jobs, search]);
+  const filteredJobs = useMemo(
+    () => jobs.filter((job) => matchesJobSearch(job, search)),
+    [jobs, search],
+  );
 
   /* --------------------------- PAGINATION --------------------------- */
 
@@ -286,6 +301,109 @@ const JobsForYou = () => {
   const refresh = () => {
     setPage(1);
     setReloadKey((value) => value + 1);
+  };
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+
+    if (!profile) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: "Your profile is still loading. Please try again.",
+      });
+      return;
+    }
+
+    setExporting(true);
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await getJobsForJobseeker({
+            instituteTypeId: profile.instituteTypeId,
+            jobRoleId: profile.jobRoleId,
+            jobCategoryId: profile.jobCategoryId,
+            jobseekerId: profile.jobseekerId,
+            pageNo,
+            pageSize: size,
+          });
+
+          if (isFailedResponse(response)) {
+            throw new Error(getResponseMessage(response));
+          }
+
+          const body = findBody(response);
+          const total = Number(body?.totalRecords ?? body?.TotalRecords) || 0;
+
+          return {
+            data: getRows(body),
+            totalPages: Math.max(1, Math.ceil(total / size)),
+          };
+        },
+        mapRow: (item) => normalizeJob(item),
+      });
+
+      const matched = allRows.filter((job) => matchesJobSearch(job, search));
+
+      if (matched.length === 0) {
+        setToast({ id: Date.now(), tone: "warn", msg: "No jobs to export." });
+        return;
+      }
+
+      const rows = matched.map((job) => ({
+        jobId: job.jobId ?? "",
+        position: job.position ?? "",
+        employerName: job.employerName ?? "",
+        department: job.department ?? "",
+        location: job.location ?? "",
+        instituteType: job.instituteType ?? "",
+        jobRole: job.jobRole ?? "",
+        jobCategory: job.jobCategory ?? "",
+        vacancies: job.vacancies ?? 0,
+        deadline:
+          hasValue(job.deadline) && dayjs(job.deadline).isValid()
+            ? dayjs(job.deadline).format("DD-MM-YYYY")
+            : "",
+        applied: job.applied ? "Applied" : "Not Applied",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Job Requirement Id", key: "jobId", width: 22 },
+          { header: "Position", key: "position", width: 28 },
+          { header: "Employer", key: "employerName", width: 30 },
+          { header: "Department", key: "department", width: 24 },
+          { header: "Location", key: "location", width: 20 },
+          { header: "Job Type", key: "instituteType", width: 22 },
+          { header: "Job Role", key: "jobRole", width: 24 },
+          { header: "Job Category", key: "jobCategory", width: 24 },
+          { header: "No. Of Vacancies", key: "vacancies", width: 16 },
+          { header: "Deadline", key: "deadline", width: 14 },
+          { header: "Applied", key: "applied", width: 14 },
+        ],
+        rows,
+        sheetName: "Jobs For You",
+        fileName: `jobs-for-you${search.trim() ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} job${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getErrorMessage(err, "Unable to export jobs."),
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handlePageSizeChange = (e) => {
@@ -338,6 +456,11 @@ const JobsForYou = () => {
               {loading ? "Refreshing..." : "Refresh"}
             </span>
           </button>
+          <ExportExcelButton
+            onClick={handleExportExcel}
+            exporting={exporting}
+            disabled={loading || !profile}
+          />
         </div>
       </div>
 
@@ -617,6 +740,27 @@ const JobsForYou = () => {
           </button>
         </nav>
       </div>
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
+        >
+          <span
+            className={`grid h-5 w-5 place-items-center rounded-full ${
+              toast.tone === "ok"
+                ? "bg-emerald-500"
+                : toast.tone === "warn"
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+            }`}
+          >
+            ✓
+          </span>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };

@@ -10,6 +10,10 @@ import {
 
 import { getComplaintsByUserId } from "../../../api/complaintApi";
 import { getCurrentUserId2 } from "../../../utils/authUtils";
+import { useStatusToast } from "../../../components/common/StatusModalProvider";
+
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 /* ------------------------------ CONSTANTS ------------------------------ */
 
@@ -198,6 +202,26 @@ const normalizeResponse = (response) => {
   return response;
 };
 
+const COMPLAINT_SEARCH_FIELDS = [
+  "referenceNo",
+  "fullName",
+  "contactNo",
+  "email",
+  "userType",
+  "complaintCategory",
+  "details",
+  "status",
+];
+
+const matchesComplaintSearch = (item, search) => {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return COMPLAINT_SEARCH_FIELDS.map((key) => item[key] ?? "")
+    .join(" ")
+    .toLowerCase()
+    .includes(query);
+};
 /* ------------------------------ COMPONENT ------------------------------ */
 
 const ComplaintList = () => {
@@ -214,6 +238,14 @@ const ComplaintList = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useStatusToast();
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
   // Prevent stale responses from overwriting newer page results.
   const requestSequence = useRef(0);
@@ -307,28 +339,10 @@ const ComplaintList = () => {
 
   /* --------------------------- SEARCH (current page) --------------------------- */
 
-  const filteredComplaints = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    if (!query) return complaints;
-
-    return complaints.filter((item) =>
-      [
-        item.referenceNo,
-        item.fullName,
-        item.contactNo,
-        item.email,
-        item.userType,
-        item.complaintCategory,
-        item.details,
-        item.status,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [complaints, search]);
-
+  const filteredComplaints = useMemo(
+    () => complaints.filter((item) => matchesComplaintSearch(item, search)),
+    [complaints, search],
+  );
   /* --------------------------- PAGINATION --------------------------- */
 
   const currentPage = Math.min(page, totalPages);
@@ -345,6 +359,100 @@ const ComplaintList = () => {
 
   const refresh = () => {
     if (!loading) fetchComplaints();
+  };
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+
+    if (userId === undefined || userId === null || userId === "") {
+      setToast?.({
+        id: Date.now(),
+        tone: "err",
+        msg: "Unable to identify the logged-in user. Please log in again.",
+      });
+      return;
+    }
+
+    setExporting(true);
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await getComplaintsByUserId(userId, pageNo, size);
+          const body = normalizeResponse(response);
+
+          if (body?.success === false) {
+            throw new Error(body.message || "Unable to export complaints.");
+          }
+
+          const result = body?.data;
+          return {
+            data: Array.isArray(result?.data) ? result.data : [],
+            totalPages: Math.max(1, Number(result?.totalPages) || 1),
+          };
+        },
+        mapRow: (item) => mapComplaint(item),
+      });
+
+      const matched = allRows.filter((item) =>
+        matchesComplaintSearch(item, search),
+      );
+
+      if (matched.length === 0) {
+        setToast?.({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No complaints to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((item) => ({
+        referenceNo: item.referenceNo ?? "",
+        status: item.status ?? "",
+        createdAt: item.createdAt ?? "",
+        fullName: item.fullName ?? "",
+        contactNo: item.contactNo ?? "",
+        email: item.email ?? "",
+        userType: item.userType ?? "",
+        complaintCategory: item.complaintCategory ?? "",
+        details: item.details ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Request No.", key: "referenceNo", width: 22 },
+          { header: "Status", key: "status", width: 14 },
+          { header: "Submit Date", key: "createdAt", width: 14 },
+          { header: "Full Name", key: "fullName", width: 25 },
+          { header: "Contact", key: "contactNo", width: 16 },
+          { header: "Email", key: "email", width: 30 },
+          { header: "User Type", key: "userType", width: 16 },
+          { header: "Complaint Category", key: "complaintCategory", width: 28 },
+          { header: "Complaint Details", key: "details", width: 50 },
+        ],
+        rows,
+        sheetName: "Complaints",
+        fileName: `my-complaints${search.trim() ? "-filtered" : ""}`,
+      });
+
+      setToast?.({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} complaint${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast?.({
+        id: Date.now(),
+        tone: "err",
+        msg: getErrorMessage(err) || "Unable to export complaints.",
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   /* ---------------------------- STYLES ---------------------------- */
@@ -438,6 +546,11 @@ const ComplaintList = () => {
             <Plus size={15} strokeWidth={2.2} />
             <span>Raise Complaint</span>
           </button>
+          <ExportExcelButton
+            onClick={handleExportExcel}
+            exporting={exporting}
+            disabled={loading}
+          />
         </div>
       </div>
 
@@ -692,6 +805,27 @@ const ComplaintList = () => {
           </button>
         </nav>
       </div>
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
+        >
+          <span
+            className={`grid h-5 w-5 place-items-center rounded-full ${
+              toast.tone === "ok"
+                ? "bg-emerald-500"
+                : toast.tone === "warn"
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+            }`}
+          >
+            ✓
+          </span>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };
