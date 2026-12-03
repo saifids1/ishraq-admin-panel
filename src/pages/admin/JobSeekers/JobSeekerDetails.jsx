@@ -40,7 +40,13 @@ const T = {
   hover: "hover:bg-[#f3f6f9]",
 };
 
-const StatusBox = ({ value, verified, mono = false, mailto = false, input }) => {
+const StatusBox = ({
+  value,
+  verified,
+  mono = false,
+  mailto = false,
+  input,
+}) => {
   const ok = truthy(verified);
 
   const badge = (
@@ -105,13 +111,16 @@ const toBoolean = (value) =>
 const upskillingState = (value) => {
   if (value === true || value === 1) return "yes";
   if (value === false || value === 0) return "no";
-  const s = String(value ?? "").trim().toLowerCase();
+  const s = String(value ?? "")
+    .trim()
+    .toLowerCase();
   if (["true", "1", "yes"].includes(s)) return "yes";
   if (["false", "0", "no"].includes(s)) return "no";
   return "";
 };
 
-const yesNoLabel = (state) => (state === "yes" ? "Yes" : state === "no" ? "No" : "");
+const yesNoLabel = (state) =>
+  state === "yes" ? "Yes" : state === "no" ? "No" : "";
 
 const truthy = (v) => {
   if (v === true) return true;
@@ -1098,8 +1107,7 @@ const JobSeekerDetails = ({ mode }) => {
     setDraft((current) => ({
       ...current,
       upskillingDone: state === "yes" ? true : state === "no" ? false : "",
-      upskillingLocation:
-        state === "yes" ? current.upskillingLocation : "",
+      upskillingLocation: state === "yes" ? current.upskillingLocation : "",
       interestedInUpskilling:
         state === "no" ? current.interestedInUpskilling : "",
     }));
@@ -1219,6 +1227,17 @@ const JobSeekerDetails = ({ mode }) => {
 
       const upskillingDone = upskillingState(draft.upskillingDone) === "yes";
 
+      const upskillingPayload = upskillingDone
+        ? {
+            JB_upskilling_yes_no: true,
+            JB_upskilling_details: draft.upskillingLocation.trim(),
+            // JB_are_intrested is intentionally omitted when upskilling is done
+          }
+        : {
+            JB_upskilling_yes_no: false,
+            JB_upskilling_details: "",
+            JB_are_intrested: toBoolean(draft.interestedInUpskilling),
+          };
       const payload = {
         JB_jobseeker_id: Number(id),
         JB_full_name: draft.fullName.trim(),
@@ -1243,17 +1262,9 @@ const JobSeekerDetails = ({ mode }) => {
         JB_current_salary: Number(draft.currentSalary) || 0,
         JB_expected_salary: Number(draft.expectedSalary) || 0,
 
-        // Upskilling — conditional based on the Yes/No flow
-        JB_upskilling_yes_no: upskillingDone,
-        JB_upskilling_details: upskillingDone
-          ? draft.upskillingLocation.trim()
-          : "",
-        JB_are_intrested: upskillingDone
-          ? null
-          : toBoolean(draft.interestedInUpskilling),
-
         // Preferred location — API stores the CITY in jB_preferred_location
         ...preferredPayload,
+        ...upskillingPayload,
 
         JB_willing_to_relocate: toBoolean(draft.willingToRelocate),
         JB_availability_to_join: draft.availabilityToJoin
@@ -1271,6 +1282,7 @@ const JobSeekerDetails = ({ mode }) => {
 
       const formData = new FormData();
       Object.entries(payload).forEach(([key, value]) => {
+        if (value === null || value === undefined) return;
         formData.append(key, String(value));
       });
       if (uploadFile) {
