@@ -566,7 +566,7 @@ const Login = () => {
           target="_blank"
           rel="noopener noreferrer"
         >
-          I-Diligence Solutions Pvt. Ltd.
+          iDiligence Solutions Pvt. Ltd.
         </a>
       </footer>
     </div>

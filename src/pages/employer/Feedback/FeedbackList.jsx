@@ -11,9 +11,12 @@ import {
   Star,
 } from "lucide-react";
 
-import { StatCardGrid } from "../../../components/common/Dashboardkit";
 import { getFeedbackByUserId } from "../../../api/feedbackApi";
 import { getCurrentUserId2 } from "../../../utils/authUtils";
+
+import { useStatusToast } from "../../../components/common/StatusModalProvider";
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 /* ------------------------------ CONSTANTS ------------------------------ */
 
@@ -34,6 +37,23 @@ const COLUMNS = [
 const BADGE_BASE =
   "inline-flex h-7 min-w-[96px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[15px] text-white ring-1 ring-inset whitespace-nowrap shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md";
 
+const FEEDBACK_SEARCH_FIELDS = [
+  "name",
+  "contact",
+  "userType",
+  "requestNo",
+  "experience",
+];
+
+const matchesFeedbackSearch = (item, search) => {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return FEEDBACK_SEARCH_FIELDS.map((key) => item[key] ?? "")
+    .join(" ")
+    .toLowerCase()
+    .includes(query);
+};
 /* ------------------------------ HELPERS ------------------------------ */
 
 const formatDate = (value) => {
@@ -89,6 +109,8 @@ const FeedbackList = () => {
   const userId = getCurrentUserId2();
 
   const [feedback, setFeedback] = useState([]);
+  const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -105,6 +127,12 @@ const FeedbackList = () => {
   // Horizontal scroll sync between header and body.
   const headerScrollRef = useRef(null);
   const bodyScrollRef = useRef(null);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
   const fetchFeedback = useCallback(
     async ({ force = false } = {}) => {
@@ -191,73 +219,10 @@ const FeedbackList = () => {
 
   /* --------------------------- SEARCH (current page) --------------------------- */
 
-  const filteredFeedback = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    if (!query) return feedback;
-
-    return feedback.filter((item) =>
-      [item.name, item.contact, item.userType, item.requestNo, item.experience]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [feedback, search]);
-
-  /* --------------------------- STATS --------------------------- */
-
-  const stats = useMemo(() => {
-    const rated = feedback.filter((item) => item.rating > 0);
-    const averageRating = rated.length
-      ? (
-          rated.reduce((sum, item) => sum + item.rating, 0) / rated.length
-        ).toFixed(1)
-      : "0.0";
-    const activeCount = feedback.filter((item) => item.active === true).length;
-
-    return [
-      {
-        title: "Total feedback",
-        value: totalRecords,
-        note: "All time",
-        icon: MessageSquareText,
-        color: "#6366f1",
-        color2: "#8b5cf6",
-        from: "#6366f1",
-        to: "#8b5cf6",
-      },
-      {
-        title: "Average rating",
-        value: `${averageRating}/5`,
-        note: `Across ${rated.length} rated on this page`,
-        icon: Star,
-        color: "#f59e0b",
-        color2: "#fb923c",
-        from: "#f59e0b",
-        to: "#ef4444",
-      },
-      {
-        title: "Active",
-        value: activeCount,
-        note: `Of ${feedback.length} on this page`,
-        icon: BadgeCheck,
-        color: "#10b981",
-        color2: "#34d399",
-        from: "#10b981",
-        to: "#059669",
-      },
-      {
-        title: "Five-star",
-        value: feedback.filter((item) => item.rating === 5).length,
-        note: `Of ${feedback.length} on this page`,
-        icon: Star,
-        color: "#0ea5e9",
-        color2: "#38bdf8",
-        from: "#0ea5e9",
-        to: "#2563eb",
-      },
-    ];
-  }, [feedback, totalRecords]);
+  const filteredFeedback = useMemo(
+    () => feedback.filter((item) => matchesFeedbackSearch(item, search)),
+    [feedback, search],
+  );
 
   /* --------------------------- PAGINATION --------------------------- */
 
@@ -275,6 +240,103 @@ const FeedbackList = () => {
 
   const refresh = () => {
     if (!loading) fetchFeedback({ force: true });
+  };
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+
+    if (userId === null || userId === undefined || userId === "") {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: "Unable to identify the logged-in user. Please log in again.",
+      });
+      return;
+    }
+
+    setExporting(true);
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          // getFeedbackByUserId returns the unwrapped body:
+          // { success, message, data: { totalPages, data: [...] } }
+          const response = await getFeedbackByUserId(userId, pageNo, size);
+
+          if (response?.success === false) {
+            throw new Error(response.message || "Unable to export feedback.");
+          }
+
+          const result = response?.data;
+          return {
+            data: Array.isArray(result?.data) ? result.data : [],
+            totalPages: Math.max(1, Number(result?.totalPages) || 1),
+          };
+        },
+        mapRow: (item) => mapFeedback(item),
+      });
+
+      const matched = allRows.filter((item) =>
+        matchesFeedbackSearch(item, search),
+      );
+
+      if (matched.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No feedback to export.",
+        });
+        return;
+      }
+
+      const rows = matched.map((item) => ({
+        requestNo: item.requestNo ?? "",
+        status: item.status ?? "",
+        createdAt: item.createdAt ?? "",
+        name: item.name ?? "",
+        contact: item.contact ?? "",
+        userType: item.userType ?? "",
+        rating: item.rating ?? 0,
+        experience: item.experience ?? "",
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Request No.", key: "requestNo", width: 22 },
+          { header: "Status", key: "status", width: 14 },
+          { header: "Submit Date", key: "createdAt", width: 14 },
+          { header: "Organization Name", key: "name", width: 28 },
+          { header: "Contact", key: "contact", width: 16 },
+          { header: "User Type", key: "userType", width: 16 },
+          { header: "Rating", key: "rating", width: 10 },
+          { header: "Overall Experience", key: "experience", width: 28 },
+        ],
+        rows,
+        sheetName: "Feedback",
+        fileName: `employer-feedback${search.trim() ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} feedback record${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      console.error("Failed to export feedback:", err);
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg:
+          err?.response?.data?.message ||
+          err?.message ||
+          "Unable to export feedback.",
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   /* ---------------------------- STYLES ---------------------------- */
@@ -371,6 +433,11 @@ const FeedbackList = () => {
               />
               <span className="hidden sm:inline">Add Feedback</span>
             </button>
+            <ExportExcelButton
+              onClick={handleExportExcel}
+              exporting={exporting}
+              disabled={loading}
+            />
           </div>
         </div>
 
@@ -651,6 +718,27 @@ const FeedbackList = () => {
           </nav>
         </div>
       </div>
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
+        >
+          <span
+            className={`grid h-5 w-5 place-items-center rounded-full ${
+              toast.tone === "ok"
+                ? "bg-emerald-500"
+                : toast.tone === "warn"
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+            }`}
+          >
+            ✓
+          </span>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };

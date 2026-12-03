@@ -24,7 +24,9 @@ import {
   getEmployerRequest,
 } from "../../../utils/employerProfile";
 import { getEmployerJobRequirementsPaginated } from "../../../api/jobRequirementApi";
-
+import { useStatusToast } from "../../../components/common/StatusModalProvider";
+import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -142,11 +144,20 @@ const JobRequirementList = () => {
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
+  const [toast, setToast] = useStatusToast();
+  const [exporting, setExporting] = useState(false);
+
   /* refs for horizontal scroll sync */
   const headerScrollRef = useRef(null);
   const bodyScrollRef = useRef(null);
 
   const employerId = employer?.EM_employer_id;
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
   /* Step 1: load employer so jobs can be filtered by employer ID. */
   useEffect(() => {
@@ -269,6 +280,110 @@ const JobRequirementList = () => {
     setRefreshing(true);
     setReloadKey((value) => value + 1);
   }, [refreshing, loading]);
+
+  /* --------------------------- EXPORT TO EXCEL --------------------------- */
+
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+
+    if (!employerId) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: "Employer details are still loading. Please try again.",
+      });
+      return;
+    }
+
+    setExporting(true);
+
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await getEmployerJobRequirementsPaginated(
+            employerId,
+            {
+              pageNo,
+              pageSize: size,
+            },
+          );
+
+          if (response?.Success === false || response?.success === false) {
+            throw new Error(
+              response?.Message ||
+                response?.message ||
+                "Unable to export job requirements.",
+            );
+          }
+
+          const result = parseResponse(response);
+          return {
+            data: result.rows,
+            totalPages: result.totalPages,
+          };
+        },
+        mapRow: (item) => normalizeJob(item),
+      });
+
+      if (allRows.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No job requirements to export.",
+        });
+        return;
+      }
+
+      const rows = allRows.map((job) => ({
+        jdNo: job.jdNo ?? "",
+        statusName: job.statusName ?? "",
+        position: job.position ?? "",
+        location: job.location ?? "",
+        instituteType: job.instituteType ?? "",
+        jobRole: job.jobRole ?? "",
+        jobCategory: job.jobCategory ?? "",
+        vacancies: job.vacancies ?? 0,
+        applied: job.applied ?? 0,
+      }));
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Job Requirement No", key: "jdNo", width: 22 },
+          { header: "Status", key: "statusName", width: 14 },
+          { header: "Position", key: "position", width: 28 },
+          { header: "Location", key: "location", width: 20 },
+          { header: "Institute Type", key: "instituteType", width: 22 },
+          { header: "Job Role", key: "jobRole", width: 24 },
+          { header: "Job Category", key: "jobCategory", width: 24 },
+          { header: "Vacancies", key: "vacancies", width: 12 },
+          { header: "Applied", key: "applied", width: 12 },
+        ],
+        rows,
+        sheetName: "Job Requirements",
+        fileName: "employer-job-requirements",
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${rows.length} job requirement${rows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      console.error("Failed to export job requirements:", err);
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg:
+          err?.response?.data?.Message ||
+          err?.response?.data?.message ||
+          err?.message ||
+          "Unable to export job requirements.",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   /* --------------------------- STATS --------------------------- */
 
@@ -418,6 +533,11 @@ const JobRequirementList = () => {
               />
               <span className="hidden sm:inline">Add Job Requirement</span>
             </button>
+            <ExportExcelButton
+              onClick={handleExportExcel}
+              exporting={exporting}
+              disabled={loading || !employerId}
+            />
           </div>
         </div>
 
@@ -711,6 +831,27 @@ const JobRequirementList = () => {
           </nav>
         </div>
       </div>
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          aria-live="polite"
+          className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
+        >
+          <span
+            className={`grid h-5 w-5 place-items-center rounded-full ${
+              toast.tone === "ok"
+                ? "bg-emerald-500"
+                : toast.tone === "warn"
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+            }`}
+          >
+            ✓
+          </span>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 };
