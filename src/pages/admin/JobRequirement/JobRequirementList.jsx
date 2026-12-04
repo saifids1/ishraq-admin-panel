@@ -27,14 +27,14 @@ import jobCategoryApi from "../../../api/Services/jobCategoryApi";
 import instituteTypeApi from "../../../api/Services/instituteTypeApi";
 import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 import { getAdminStatusRecordLabel } from "../../../utils/adminStatusConfirmation";
-
 import { fetchAllPages, downloadExcel } from "../../../utils/exportToExcel";
-import  ExportExcelButton from "../../../components/common/ExportExcelButton";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 /* ------------------------------ CONSTANTS ------------------------------ */
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
-const TABLE_MIN_WIDTH = 1560;
+const SEARCH_DEBOUNCE_MS = 350;
+const TOAST_MS = 2800;
 
 const COLUMNS = [
   { key: "srNo", width: "55px", minWidth: "50px" },
@@ -46,12 +46,16 @@ const COLUMNS = [
   { key: "jobCategory", width: "160px", minWidth: "120px" },
   { key: "vacancies", width: "100px", minWidth: "85px" },
   { key: "applicants", width: "110px", minWidth: "90px" },
-  { key: "actions", width: "110px", minWidth: "90px", sticky: true },
+  { key: "actions", width: "160px", minWidth: "140px", sticky: true },
 ];
 
+const TABLE_MIN_WIDTH = COLUMNS.reduce(
+  (sum, c) => sum + parseInt(c.width, 10),
+  0,
+);
 const COL_SPAN_ALL = COLUMNS.length;
 
-/* ------------------------------ TONES ----------------------------- */
+/* ------------------------------ TONES ------------------------------ */
 
 const TONES = {
   success: { badge: "bg-emerald-600 ring-emerald-700 shadow-emerald-600/20" },
@@ -78,6 +82,13 @@ const apiDateValue = (value) => (value ? `${value}T00:00:00.000Z` : null);
 
 /* ------------------------------ NORMALIZE ------------------------------ */
 
+const EMPTY_SUMMARY = {
+  totalRequirements: 0,
+  activeRequirements: 0,
+  inactiveRequirements: 0,
+  jobsPostedThisMonth: 0,
+};
+
 const firstValue = (item, ...keys) =>
   keys
     .map((key) => item?.[key])
@@ -100,19 +111,35 @@ const extractList = (response) => {
   return [];
 };
 
-const parseListResponse = (response) => {
+/*
+  Response shape:
+  { success, message, data: { pageNo, pageSize, totalRecords, totalPages,
+      activeRequirements, inactiveRequirements, jobsPostedThisMonth, data: [...] } }
+  axios puts the body in response.data, so the paginated object is response.data.data.
+*/
+const parsePage = (response) => {
   const root = response?.data ?? response;
-  const payload = root?.data ?? root?.Data ?? root;
-  const list = Array.isArray(payload)
-    ? payload
-    : (payload?.data ?? payload?.Data ?? []);
+  const payload = root?.data ?? root?.Data ?? {};
+  const list = Array.isArray(payload.data)
+    ? payload.data
+    : Array.isArray(payload.Data)
+      ? payload.Data
+      : [];
+
+  const s = payload.summary ?? payload;
+  const active = Number(s.activeRequirements) || 0;
+  const inactive = Number(s.inactiveRequirements) || 0;
 
   return {
-    list: Array.isArray(list) ? list : [],
-    totalRecords: Number(
-      root?.totalRecords ?? payload?.totalRecords ?? list.length,
-    ),
-    totalPages: Number(root?.totalPages ?? payload?.totalPages ?? 0),
+    list,
+    totalRecords: Number(payload.totalRecords) || 0,
+    totalPages: Math.max(1, Number(payload.totalPages) || 1),
+    summary: {
+      totalRequirements: Number(s.totalRequirements ?? active + inactive) || 0,
+      activeRequirements: active,
+      inactiveRequirements: inactive,
+      jobsPostedThisMonth: Number(s.jobsPostedThisMonth) || 0,
+    },
   };
 };
 
@@ -158,7 +185,6 @@ const toListRow = (item, srNo) => {
       "employerName",
       "organizationName",
       "JQ_organization_name",
-      "JQ_organizationName",
       "organization_name",
     ),
     position: firstValue(
@@ -167,25 +193,6 @@ const toListRow = (item, srNo) => {
       "JQ_position_title",
       "position",
       "JQ_position",
-      "JQ_position_required",
-      "positionRequired",
-    ),
-    department: firstValue(
-      item,
-      "jQ_department_speciality",
-      "JQ_department_speciality",
-      "department",
-      "JQ_department",
-      "departmentSpeciality",
-    ),
-    employmentType: firstValue(
-      item,
-      "employmentTypeName",
-      "employmentType",
-      "ET_name",
-      "ET_employment_type_name",
-      "JQ_employment_type",
-      "employment_type",
     ),
     jobCategory: firstValue(
       item,
@@ -199,8 +206,6 @@ const toListRow = (item, srNo) => {
       "jQ_vacancies",
       "JQ_vacancies",
       "vacancies",
-      "JQ_number_of_vacancies",
-      "numberOfVacancies",
     ),
     applicants:
       firstValue(
@@ -210,13 +215,6 @@ const toListRow = (item, srNo) => {
         "applicantCount",
         "JQ_applicants",
       ) || 0,
-    location: firstValue(
-      item,
-      "jobLocationName",
-      "location",
-      "JQ_job_location",
-      "jobLocation",
-    ),
     isActive,
     status: hasActiveValue ? (isActive ? "Active" : "Inactive") : status || "-",
     requirementStatus: status || "-",
@@ -231,47 +229,29 @@ const toListRow = (item, srNo) => {
   };
 };
 
-/* ------------------------------ DASHBOARD PARSE ------------------------------ */
-
-const EMPTY_DASHBOARD = {
-  totalJobRequirements: 0,
-  activeJobRequirements: 0,
-  inactiveJobRequirements: 0,
-  newRequirementsThisMonth: 0,
-};
-
-const parseDashboardResponse = (response) => {
-  const d = response?.data?.data;
-  if (!d || typeof d !== "object") return { ...EMPTY_DASHBOARD };
-  return {
-    totalJobRequirements: Number(d.totalJobRequirements) || 0,
-    activeJobRequirements: Number(d.activeJobRequirements) || 0,
-    inactiveJobRequirements: Number(d.inactiveJobRequirements) || 0,
-    newRequirementsThisMonth: Number(d.newRequirementsThisMonth) || 0,
-  };
-};
-
 /* ------------------------------ COMPONENT ------------------------------ */
 
 const JobRequirementList = () => {
   const navigate = useNavigate();
-   const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useStatusToast();
 
   const [jobs, setJobs] = useState([]);
+  const [summary, setSummary] = useState(EMPTY_SUMMARY);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
-
-  const [dashboard, setDashboard] = useState({ ...EMPTY_DASHBOARD });
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [totalRecords, setTotalRecords] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
-  const [query, setQuery] = useState({
-    search: "",
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [filters, setFilters] = useState({
     isActive: "All",
     jobRoleId: "",
     instituteTypeId: "",
@@ -284,22 +264,15 @@ const JobRequirementList = () => {
 
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useStatusToast();
 
   const [statusDialog, setStatusDialog] = useState(null);
   const [jobStatuses, setJobStatuses] = useState([]);
-  const [statusForm, setStatusForm] = useState({
-    jobStatusId: "",
-    deadline: "",
-  });
+  const [statusForm, setStatusForm] = useState({ jobStatusId: "", deadline: "" });
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusError, setStatusError] = useState("");
 
-  /* --------------------------- SCROLL SYNC REFS --------------------------- */
-
   const headerScrollRef = useRef(null);
-  const bodyScrollRef = useRef(null);
 
   const handleBodyScroll = useCallback((e) => {
     if (headerScrollRef.current) {
@@ -307,11 +280,21 @@ const JobRequirementList = () => {
     }
   }, []);
 
+  /* --------------------------- DEBOUNCE SEARCH --------------------------- */
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
   /* --------------------------- LOOKUPS --------------------------- */
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
+
+    const loadLookups = async () => {
       try {
         const [rolesRes, catsRes, instRes] = await Promise.all([
           jobRoleApi.getAllList?.() ?? Promise.resolve([]),
@@ -324,30 +307,42 @@ const JobRequirementList = () => {
           setInstituteTypes(extractList(instRes));
         }
       } catch {
-        /* silent */
+        /* lookups are optional for the table */
       }
     };
-    load();
+
+    loadLookups();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  /* --------------------------- DASHBOARD LOADER --------------------------- */
+  /* --------------------------- API PARAMS --------------------------- */
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      const res = await jobRequirementApi.getDashboard();
-      setDashboard(parseDashboardResponse(res));
-    } catch (err) {
-      console.warn("[JobRequirementList] dashboard fetch failed", err);
-    }
-  }, []);
-
-  // Fetch dashboard once on mount
-  useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+  const buildParams = useCallback(
+    ({ pageNo, size, search, filterValues }) => {
+      const params = {
+        pageNo,
+        pageSize: size,
+        JQ_is_CreatedByAdmin: false,
+      };
+      if (search) params.search = search;
+      if (filterValues.isActive !== "All") {
+        params.isActive = filterValues.isActive === "Active";
+      }
+      if (filterValues.jobRoleId) {
+        params.JQ_job_role_id = Number(filterValues.jobRoleId);
+      }
+      if (filterValues.instituteTypeId) {
+        params.JQ_institute_type_id = Number(filterValues.instituteTypeId);
+      }
+      if (filterValues.jobCategoryId) {
+        params.JQ_job_category_id = Number(filterValues.jobCategoryId);
+      }
+      return params;
+    },
+    [],
+  );
 
   /* --------------------------- FETCH --------------------------- */
 
@@ -355,40 +350,41 @@ const JobRequirementList = () => {
     setLoading(true);
     setError("");
     try {
-      const params = { pageNo: page, pageSize, JQ_is_CreatedByAdmin: false };
-      if (query.search.trim()) params.search = query.search.trim();
-      if (query.isActive !== "All")
-        params.isActive = query.isActive === "Active";
-      if (query.jobRoleId) params.JQ_job_role_id = Number(query.jobRoleId);
-      if (query.instituteTypeId)
-        params.JQ_institute_type_id = Number(query.instituteTypeId);
-      if (query.jobCategoryId)
-        params.JQ_job_category_id = Number(query.jobCategoryId);
-
-      const response = await jobRequirementApi.getAll(params);
-      const result = parseListResponse(response);
+      const response = await jobRequirementApi.getAll(
+        buildParams({
+          pageNo: page,
+          size: pageSize,
+          search: debouncedSearch,
+          filterValues: filters,
+        }),
+      );
+      const parsed = parsePage(response);
 
       setJobs(
-        result.list.map((item, index) =>
+        parsed.list.map((item, index) =>
           toListRow(item, (page - 1) * pageSize + index + 1),
         ),
       );
-      setTotalRecords(result.totalRecords);
-      setTotalPages(
-        result.totalPages ||
-          Math.max(1, Math.ceil(result.totalRecords / pageSize)),
-      );
+      setTotalRecords(parsed.totalRecords);
+      setTotalPages(parsed.totalPages);
+      setSummary(parsed.summary);
+
+      // If the current page no longer exists (e.g. after a status change), go to the last page.
+      if (page > parsed.totalPages) {
+        setPage(parsed.totalPages);
+      }
     } catch (err) {
       setJobs([]);
       setTotalRecords(0);
-      setTotalPages(0);
+      setTotalPages(1);
+      setSummary(EMPTY_SUMMARY);
       setError(
         getApiErrorMessage(err) || "Unable to load job requirement records.",
       );
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, query]);
+  }, [page, pageSize, debouncedSearch, filters, buildParams]);
 
   useEffect(() => {
     load();
@@ -396,118 +392,142 @@ const JobRequirementList = () => {
 
   /* --------------------------- REFRESH --------------------------- */
 
-  const handleRefresh = useCallback(async () => {
+  const handleRefresh = async () => {
     if (refreshing) return;
+
     setRefreshing(true);
+    setSearchInput("");
+    setDebouncedSearch("");
+    setFilters({
+      isActive: "All",
+      jobRoleId: "",
+      instituteTypeId: "",
+      jobCategoryId: "",
+    });
+    setPage(1);
+
     try {
-      await load();
-      await loadDashboard();
+      const response = await jobRequirementApi.getAll(
+        buildParams({
+          pageNo: 1,
+          size: pageSize,
+          search: "",
+          filterValues: {
+            isActive: "All",
+            jobRoleId: "",
+            instituteTypeId: "",
+            jobCategoryId: "",
+          },
+        }),
+      );
+      const parsed = parsePage(response);
+
+      setJobs(parsed.list.map((item, index) => toListRow(item, index + 1)));
+      setTotalRecords(parsed.totalRecords);
+      setTotalPages(parsed.totalPages);
+      setSummary(parsed.summary);
+      setError("");
+    } catch (err) {
+      setJobs([]);
+      setTotalRecords(0);
+      setTotalPages(1);
+      setSummary(EMPTY_SUMMARY);
+      setError(
+        getApiErrorMessage(err) || "Unable to load job requirement records.",
+      );
     } finally {
       setRefreshing(false);
     }
-  }, [load, refreshing, loadDashboard]);
+  };
 
   /* --------------------------- EXPORT TO EXCEL --------------------------- */
 
-const handleExportExcel = async () => {
-  if (exporting || loading) return;
-  setExporting(true);
+  const handleExportExcel = async () => {
+    if (exporting || loading) return;
+    setExporting(true);
 
-  const search = query.search.trim();
+    const search = debouncedSearch;
 
-  // Mirrors the params used in `load` so the export matches the filtered table
-  const buildParams = (pageNo, size) => {
-    const params = { pageNo, pageSize: size, JQ_is_CreatedByAdmin: false };
-    if (search) params.search = search;
-    if (query.isActive !== "All") params.isActive = query.isActive === "Active";
-    if (query.jobRoleId) params.JQ_job_role_id = Number(query.jobRoleId);
-    if (query.instituteTypeId)
-      params.JQ_institute_type_id = Number(query.instituteTypeId);
-    if (query.jobCategoryId)
-      params.JQ_job_category_id = Number(query.jobCategoryId);
-    return params;
-  };
+    try {
+      const allRows = await fetchAllPages({
+        fetchPage: async (pageNo, size) => {
+          const response = await jobRequirementApi.getAll(
+            buildParams({ pageNo, size, search, filterValues: filters }),
+          );
+          const parsed = parsePage(response);
+          return {
+            data: parsed.list,
+            totalPages:
+              parsed.totalPages ||
+              Math.max(1, Math.ceil(parsed.totalRecords / size)),
+          };
+        },
+        mapRow: (item) => toListRow(item, 0),
+      });
 
-  try {
-    const allRows = await fetchAllPages({
-      fetchPage: async (pageNo, size) => {
-        const response = await jobRequirementApi.getAll(buildParams(pageNo, size));
-        const { list, totalPages: pages, totalRecords: total } =
-          parseListResponse(response);
-        return {
-          data: list,
-          totalPages: pages || Math.max(1, Math.ceil(total / size)),
-        };
-      },
-      mapRow: (item) => toListRow(item, 0),
-    });
+      if (allRows.length === 0) {
+        setToast({
+          id: Date.now(),
+          tone: "warn",
+          msg: "No job requirements to export.",
+        });
+        return;
+      }
 
-    if (allRows.length === 0) {
-      setToast({ id: Date.now(), tone: "warn", msg: "No job requirements to export." });
-      return;
+      const exportRows = allRows.map((r) => ({
+        requestId: r.requestId ?? "",
+        organizationName: r.organizationName ?? "",
+        position: r.position ?? "",
+        status: r.status ?? "",
+        requirementStatus: r.requirementStatus ?? "",
+        jobCategory: r.jobCategory ?? "",
+        vacancies: r.vacancies ?? 0,
+        applicants: Number(r.applicants || 0),
+      }));
+
+      const statusSuffix =
+        filters.isActive !== "All" ? `-${filters.isActive.toLowerCase()}` : "";
+
+      downloadExcel({
+        columns: [
+          { header: "Sr.No", key: "__index", width: 8 },
+          { header: "Job Request ID", key: "requestId", width: 22 },
+          { header: "Organization", key: "organizationName", width: 30 },
+          { header: "Position", key: "position", width: 28 },
+          { header: "Status", key: "status", width: 12 },
+          { header: "Requirement Status", key: "requirementStatus", width: 20 },
+          { header: "Job Category", key: "jobCategory", width: 24 },
+          { header: "Vacancies", key: "vacancies", width: 12 },
+          { header: "Applicants", key: "applicants", width: 12 },
+        ],
+        rows: exportRows,
+        sheetName: "Job Requirements",
+        fileName: `job-requirements${statusSuffix}${search ? "-filtered" : ""}`,
+      });
+
+      setToast({
+        id: Date.now(),
+        tone: "ok",
+        msg: `Exported ${exportRows.length} job requirement${exportRows.length === 1 ? "" : "s"} successfully.`,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: getApiErrorMessage(err) || "Unable to export job requirements.",
+      });
+    } finally {
+      setExporting(false);
     }
-
-    const rows = allRows.map((r) => ({
-      requestId: r.requestId ?? "",
-      organizationName: r.organizationName ?? "",
-      position: r.position ?? "",
-      status: r.status ?? "",
-      requirementStatus: r.requirementStatus ?? "",
-      jobCategory: r.jobCategory ?? "",
-      vacancies: r.vacancies ?? 0,
-      applicants: Number(r.applicants || 0),
-    }));
-
-    const statusSuffix =
-      query.isActive !== "All" ? `-${query.isActive.toLowerCase()}` : "";
-
-    downloadExcel({
-      columns: [
-        { header: "Sr.No", key: "__index", width: 8 },
-        { header: "Job Request ID", key: "requestId", width: 22 },
-        { header: "Organization", key: "organizationName", width: 30 },
-        { header: "Position", key: "position", width: 28 },
-        { header: "Status", key: "status", width: 12 },
-        { header: "Requirement Status", key: "requirementStatus", width: 20 },
-        { header: "Job Category", key: "jobCategory", width: 24 },
-        { header: "Vacancies", key: "vacancies", width: 12 },
-        { header: "Applicants", key: "applicants", width: 12 },
-      ],
-      rows,
-      sheetName: "Job Requirements",
-      fileName: `job-requirements${statusSuffix}${search ? "-filtered" : ""}`,
-    });
-
-    setToast({
-      id: Date.now(),
-      tone: "ok",
-      msg: `Exported ${rows.length} job requirement${rows.length === 1 ? "" : "s"} successfully.`,
-    });
-  } catch (err) {
-    setToast({
-      id: Date.now(),
-      tone: "err",
-      msg: getApiErrorMessage(err) || "Unable to export job requirements.",
-    });
-  } finally {
-    setExporting(false);
-  }
-};
+  };
 
   /* --------------------------- STATS --------------------------- */
 
-  const stats = useMemo(() => {
-    const {
-      totalJobRequirements,
-      activeJobRequirements,
-      inactiveJobRequirements,
-      newRequirementsThisMonth,
-    } = dashboard;
-
-    return [
+  const stats = useMemo(
+    () => [
       {
         title: "Total job requirements",
-        value: totalJobRequirements,
+        value: summary.totalRequirements,
         note: "All time",
         icon: BriefcaseBusiness,
         from: "#6366f1",
@@ -517,7 +537,7 @@ const handleExportExcel = async () => {
       },
       {
         title: "Active requirements",
-        value: activeJobRequirements,
+        value: summary.activeRequirements,
         note: "Currently open",
         icon: BadgeCheck,
         from: "#10b981",
@@ -527,7 +547,7 @@ const handleExportExcel = async () => {
       },
       {
         title: "Inactive requirements",
-        value: inactiveJobRequirements,
+        value: summary.inactiveRequirements,
         note: "Paused / closed",
         icon: UserRoundX,
         from: "#f59e0b",
@@ -536,8 +556,8 @@ const handleExportExcel = async () => {
         color2: "#fb923c",
       },
       {
-        title: "Jobs Posted This Month",
-        value: newRequirementsThisMonth,
+        title: "Jobs posted this month",
+        value: summary.jobsPostedThisMonth,
         note: "Posted in current month",
         icon: CalendarPlus,
         from: "#0ea5e9",
@@ -545,40 +565,44 @@ const handleExportExcel = async () => {
         color: "#0ea5e9",
         color2: "#38bdf8",
       },
-    ];
-  }, [dashboard]);
+    ],
+    [summary],
+  );
 
-  /* --------------------------- TOGGLE --------------------------- */
-
-  const handleToggle = async (row) => {
-    await jobRequirementApi.toggleActive(row.id, !row.isActive);
-    await load();
-    // refresh stat cards (active/inactive counts changed)
-    loadDashboard();
-  };
+  /* --------------------------- FILTER HELPERS --------------------------- */
 
   const patchFilter = (patch) => {
-    setQuery((q) => ({ ...q, ...patch }));
+    setFilters((current) => ({ ...current, ...patch }));
+    setPage(1);
+  };
+
+  const handleSearchChange = (value) => {
+    setSearchInput(value);
     setPage(1);
   };
 
   /* --------------------------- PAGINATION --------------------------- */
 
-  const count = totalRecords;
-  const totalPagesLocal = Math.max(1, totalPages);
-  const currentPage = Math.min(page, totalPagesLocal);
+  const currentPage = Math.min(page, totalPages);
   const start = (currentPage - 1) * pageSize;
-  const pageRows = jobs;
 
   const pageNumbers = useMemo(() => {
     const win = 5;
     let from = Math.max(1, currentPage - Math.floor(win / 2));
-    const to = Math.min(totalPagesLocal, from + win - 1);
+    const to = Math.min(totalPages, from + win - 1);
     from = Math.max(1, to - win + 1);
     return Array.from({ length: to - from + 1 }, (_, i) => from + i);
-  }, [currentPage, totalPagesLocal]);
+  }, [currentPage, totalPages]);
 
-  /* --------------------------- TOGGLE CONFIRM --------------------------- */
+  /* --------------------------- TOAST AUTO-HIDE --------------------------- */
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
+
+  /* --------------------------- TOGGLE STATUS --------------------------- */
 
   const askToggle = (row) => {
     const next = row.isActive ? "Inactive" : "Active";
@@ -588,9 +612,24 @@ const handleExportExcel = async () => {
   const confirmToggle = async () => {
     if (!confirm) return;
     const { row, next } = confirm;
+
+    if (row.id == null) {
+      setToast({
+        id: Date.now(),
+        tone: "err",
+        msg: "Job requirement ID is missing.",
+      });
+      setConfirm(null);
+      return;
+    }
+
     setBusy(true);
     try {
-      await handleToggle(row);
+      await jobRequirementApi.toggleActive(row.id, next === "Active");
+
+      // Reload so the row and the summary cards are both current.
+      await load();
+
       setToast({
         id: Date.now(),
         tone: next === "Active" ? "ok" : "warn",
@@ -600,7 +639,7 @@ const handleExportExcel = async () => {
       setToast({
         id: Date.now(),
         tone: "err",
-        msg: err?.message || "Could not update status",
+        msg: getApiErrorMessage(err) || "Could not update status.",
       });
     } finally {
       setBusy(false);
@@ -659,8 +698,6 @@ const handleExportExcel = async () => {
         msg: "Requirement status and deadline updated successfully.",
       });
       await load();
-      // deadline/status changes may affect active counts
-      loadDashboard();
     } catch (err) {
       setStatusError(
         getApiErrorMessage(err) ||
@@ -671,7 +708,7 @@ const handleExportExcel = async () => {
     }
   };
 
-  /* ---------------------------- STYLES ---------------------------- */
+  /* --------------------------- STYLES --------------------------- */
 
   const pageBtn =
     "grid h-8 min-w-8 cursor-pointer place-items-center rounded-lg px-2.5 text-[13px] font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a]";
@@ -697,21 +734,20 @@ const handleExportExcel = async () => {
   const filterInput =
     "h-9 w-full cursor-pointer appearance-none rounded-lg border border-[#c9d5dd] bg-[#f9fbfc] px-3 pr-9 text-[13px] font-medium text-[#34445a] outline-none transition hover:border-[#2c6b8a] hover:bg-white focus:border-[#2c6b8a] focus:bg-white focus:ring-2 focus:ring-[#2c6b8a]/30";
 
-  /* ---------------------------- RENDER ---------------------------- */
+  /* --------------------------- RENDER --------------------------- */
 
   return (
     <div className="w-full min-w-0">
       <StatCardGrid items={stats} />
 
       <div className="mx-auto w-full min-w-0 max-w-[1400px] rounded-[14px] border border-[#e2e8ee] bg-white p-2.5 text-[#1e2b36] shadow-[0_1px_2px_rgba(30,43,54,0.05),0_12px_28px_-16px_rgba(44,107,138,0.35)] sm:p-4 lg:px-5">
-        {/* HEADER — identical structure to EmployerList */}
+        {/* HEADER */}
         <div className="mb-4 flex min-w-0 flex-col justify-between gap-3 md:flex-row md:items-center">
           <h1 className="m-0 shrink-0 text-[22px] font-extrabold tracking-tight text-[#2c6b8a] sm:text-[26px]">
             Job Requirements
           </h1>
 
           <div className="flex w-full min-w-0 flex-col gap-2.5 md:w-auto md:flex-row md:items-center">
-            {/* Search */}
             <div className="relative w-full min-w-0 md:w-[240px] md:shrink-0">
               <SearchIcon
                 size={15}
@@ -719,16 +755,15 @@ const handleExportExcel = async () => {
               />
               <input
                 type="search"
-                aria-label="Search job requirements..."
+                aria-label="Search job requirements"
                 placeholder="Search organization, position, location"
-                value={query.search}
-                onChange={(e) => patchFilter({ search: e.target.value })}
+                value={searchInput}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 className="h-9 w-full min-w-0 rounded-lg border border-[#c9d5dd] bg-[#f9fbfc] pl-9 pr-3 text-[13px] text-[#1e2b36] outline-none transition placeholder:text-[#9aa5b1] hover:border-[#2c6b8a] hover:bg-white focus:border-[#2c6b8a] focus:bg-white focus:ring-2 focus:ring-[#2c6b8a]/30"
               />
             </div>
 
-            {/* Actions */}
-            <div className="grid w-full min-w-0 grid-cols-3 gap-2 md:flex md:w-auto md:shrink-0 md:gap-2.5">
+            <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-4 md:flex md:w-auto md:shrink-0 md:gap-2.5">
               <button
                 type="button"
                 title={showFilters ? "Hide filters" : "Show filters"}
@@ -774,7 +809,8 @@ const handleExportExcel = async () => {
                 />
                 <span>Add</span>
               </button>
-               <ExportExcelButton
+
+              <ExportExcelButton
                 onClick={handleExportExcel}
                 exporting={exporting}
                 disabled={loading}
@@ -783,16 +819,16 @@ const handleExportExcel = async () => {
           </div>
         </div>
 
-        {/* FILTER PANEL (collapsible, inside card) */}
+        {/* FILTER PANEL */}
         {showFilters && (
           <div className="mt-1 rounded-xl border border-[#e2e8ee] bg-[#f9fbfc] p-3">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <div className="relative">
                 <select
                   aria-label="Status"
-                  value={query.isActive}
+                  value={filters.isActive}
                   onChange={(e) => patchFilter({ isActive: e.target.value })}
-                  className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-[#c9d5dd] bg-[#f9fbfc] px-3 pr-9 text-[14px] font-medium text-[#34445a] outline-none transition hover:border-[#2c6b8a] hover:bg-white focus:border-[#2c6b8a] focus:bg-white focus:ring-2 focus:ring-[#2c6b8a]/30"
+                  className={filterInput}
                 >
                   <option value="All">Status: All</option>
                   <option value="Active">Active</option>
@@ -803,10 +839,11 @@ const handleExportExcel = async () => {
                   className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#9aa5b1]"
                 />
               </div>
+
               <div className="relative">
                 <select
                   aria-label="Job Role"
-                  value={query.jobRoleId}
+                  value={filters.jobRoleId}
                   onChange={(e) => patchFilter({ jobRoleId: e.target.value })}
                   className={filterInput}
                 >
@@ -829,7 +866,7 @@ const handleExportExcel = async () => {
               <div className="relative">
                 <select
                   aria-label="Institute Type"
-                  value={query.instituteTypeId}
+                  value={filters.instituteTypeId}
                   onChange={(e) =>
                     patchFilter({ instituteTypeId: e.target.value })
                   }
@@ -854,7 +891,7 @@ const handleExportExcel = async () => {
               <div className="relative">
                 <select
                   aria-label="Job Category"
-                  value={query.jobCategoryId}
+                  value={filters.jobCategoryId}
                   onChange={(e) =>
                     patchFilter({ jobCategoryId: e.target.value })
                   }
@@ -898,9 +935,9 @@ const handleExportExcel = async () => {
           </div>
         )}
 
-        {/* TABLE: fixed header + scrollable body (vertical scrollbar only on values) */}
+        {/* TABLE */}
         <div className="mt-4 w-full min-w-0">
-          {/* HEADER (no vertical scrollbar; synced horizontally with body) */}
+          {/* Header (scroll-synced with body) */}
           <div
             ref={headerScrollRef}
             className="overflow-hidden rounded-t-lg border border-b-0 border-[#cbe1f4]"
@@ -911,7 +948,10 @@ const handleExportExcel = async () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <thead>
@@ -931,9 +971,8 @@ const handleExportExcel = async () => {
             </table>
           </div>
 
-          {/* BODY (vertical + horizontal scroll) */}
+          {/* Body */}
           <div
-            ref={bodyScrollRef}
             onScroll={handleBodyScroll}
             className="common-scrollbar h-[330px] w-full min-w-0 overflow-auto rounded-b-lg border border-[#cbe1f4] border-t-0"
           >
@@ -943,7 +982,10 @@ const handleExportExcel = async () => {
             >
               <colgroup>
                 {COLUMNS.map((c) => (
-                  <col key={c.key} style={{ width: c.width, minWidth: c.minWidth }} />
+                  <col
+                    key={c.key}
+                    style={{ width: c.width, minWidth: c.minWidth }}
+                  />
                 ))}
               </colgroup>
               <tbody>
@@ -961,7 +1003,7 @@ const handleExportExcel = async () => {
                       </div>
                     </td>
                   </tr>
-                ) : pageRows.length === 0 ? (
+                ) : jobs.length === 0 ? (
                   <tr>
                     <td
                       colSpan={COL_SPAN_ALL}
@@ -971,177 +1013,172 @@ const handleExportExcel = async () => {
                         <Inbox size={22} />
                       </div>
                       <p className="mt-3 text-[14px] text-[#1e2b36] sm:text-[15px]">
-                        No job requirements yet
+                        {debouncedSearch
+                          ? "No job requirements match your search"
+                          : "No job requirements yet"}
                       </p>
                     </td>
                   </tr>
                 ) : (
-                  pageRows.map((row, index) => (
-                    <tr
-                      key={row.id ?? index}
-                      style={{ animationDelay: `${Math.min(index, 12) * 35}ms` }}
-                      className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
-                    >
-                      <td className={`${td} tabular-nums`}>
-                        {start + index + 1}
-                      </td>
+                  jobs.map((row, index) => {
+                    const displayName = row.position || "Job";
 
-                      <td className={`${td} whitespace-nowrap`}>
-                        <span className="flex min-w-0 flex-col">
+                    return (
+                      <tr
+                        key={row.id ?? index}
+                        style={{
+                          animationDelay: `${Math.min(index, 12) * 35}ms`,
+                        }}
+                        className="js-row group transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
+                      >
+                        <td className={`${td} tabular-nums`}>
+                          {start + index + 1}
+                        </td>
+
+                        <td className={`${td} whitespace-nowrap`}>
                           <span
-                            className="truncate font-medium text-slate-900"
+                            className="block truncate font-medium text-slate-900"
                             title={row.requestId || "-"}
                           >
                             {row.requestId || "-"}
                           </span>
-                        </span>
-                      </td>
+                        </td>
 
-                      <td className={`${td} whitespace-nowrap`}>
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium text-slate-900">
+                        <td className={`${td} whitespace-nowrap`}>
+                          <span className="block truncate font-medium text-slate-900">
                             {row.organizationName || "-"}
                           </span>
-                          
-                        </span>
-                      </td>
+                        </td>
 
-                      <td className={`${td} whitespace-nowrap`}>
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium text-slate-900">
+                        <td className={`${td} whitespace-nowrap`}>
+                          <span className="block truncate font-medium text-slate-900">
                             {row.position || "-"}
                           </span>
-                         
-                        </span>
-                      </td>
+                        </td>
 
-                      <td className={`${td} whitespace-nowrap`}>
-                        <span
-                          className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.status).badge}`}
-                        >
-                          {row.status || "-"}
-                        </span>
-                      </td>
-
-                      <td className={`${td} whitespace-nowrap`}>
-                        <span
-                          className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.requirementStatus).badge}`}
-                        >
-                          {row.requirementStatus || "-"}
-                        </span>
-                      </td>
-
-                      <td className={`${td} whitespace-nowrap`}>
-                        {row.jobCategory ? (
-                          <span className="block truncate text-[12px] sm:text-[14px]">
-                            {row.jobCategory}
+                        <td className={`${td} whitespace-nowrap`}>
+                          <span
+                            className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.status).badge}`}
+                          >
+                            {row.status || "-"}
                           </span>
-                        ) : (
-                          <span className="text-[#9aa5b1]">-</span>
-                        )}
-                      </td>
+                        </td>
 
-                      <td className={`${td} whitespace-nowrap tabular-nums`}>
-                        <strong className="font-semibold">
-                          {row.vacancies ?? 0}
-                        </strong>
-                      </td>
+                        <td className={`${td} whitespace-nowrap`}>
+                          <span
+                            className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] sm:!h-7 sm:!min-w-[96px] sm:!text-[14px] ${toneOf(row.requirementStatus).badge}`}
+                          >
+                            {row.requirementStatus || "-"}
+                          </span>
+                        </td>
 
-                      <td className={`${td} whitespace-nowrap sm:w-10!`}>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            navigate(`/admin/job-applicant/${row.id}`)
-                          }
-                          title={`View applicants for ${row.position || "this job"}`}
-                          aria-label={`View applicants for ${row.position || "this job"}`}
-                          className={`${BADGE_BASE} !h-6 !min-w-[80px] !px-2 !text-[12px] bg-sky-500 ring-sky-600 shadow-sky-500/20 sm:!h-7 sm:!min-w-[96px] sm:!text-[14px]`}
-                        >
-                          <Users
-                            size={12}
-                            strokeWidth={2.4}
-                            className="sm:hidden"
-                          />
-                          <Users
-                            size={13}
-                            strokeWidth={2.4}
-                            className="hidden sm:block"
-                          />
-                          {Number(row.applicants || 0)}
-                        </button>
-                      </td>
+                        <td className={`${td} whitespace-nowrap`}>
+                          {row.jobCategory ? (
+                            <span className="block truncate text-[12px] sm:text-[14px]">
+                              {row.jobCategory}
+                            </span>
+                          ) : (
+                            <span className="text-[#9aa5b1]">-</span>
+                          )}
+                        </td>
 
-                      <td className={stickyActionsCell}>
-                        <div className="flex items-center justify-center gap-1">
+                        <td className={`${td} whitespace-nowrap text-center tabular-nums`}>
+                          <strong className="font-semibold">
+                            {row.vacancies ?? 0}
+                          </strong>
+                        </td>
+
+                        <td className={`${td} whitespace-nowrap text-center`}>
                           <button
                             type="button"
-                            title={`View ${row.position || "Job"}`}
-                            aria-label={`View ${row.position || "Job"}`}
                             onClick={() =>
-                              navigate(`/admin/job-requirements/${row.id}`)
+                              navigate(`/admin/job-applicant/${row.id}`)
                             }
-                            className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2"
+                            disabled={row.id == null}
+                            title={`View applicants for ${displayName}`}
+                            aria-label={`View applicants for ${displayName}`}
+                            className={`${BADGE_BASE} !h-6 !min-w-[64px] !px-2 !text-[12px] bg-sky-500 ring-sky-600 shadow-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40 sm:!h-7 sm:!min-w-[80px] sm:!text-[14px]`}
                           >
-                            <ChevronsRight size={14} strokeWidth={2.2} />
+                            <Users size={13} strokeWidth={2.4} />
+                            {Number(row.applicants || 0)}
                           </button>
+                        </td>
 
-                          <button
-                            type="button"
-                            title="Update requirement status and deadline"
-                            aria-label="Update requirement status and deadline"
-                            onClick={() => openStatusDialog(row)}
-                            className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#7c4dca] to-[#a878e8] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2"
-                          >
-                            <Flag size={14} strokeWidth={2.2} />
-                          </button>
+                        <td className={stickyActionsCell}>
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              title={`View ${displayName}`}
+                              aria-label={`View ${displayName}`}
+                              onClick={() =>
+                                navigate(`/admin/job-requirements/${row.id}`)
+                              }
+                              disabled={row.id == null}
+                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#168fa1] to-[#35b8c4] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <ChevronsRight size={14} strokeWidth={2.2} />
+                            </button>
 
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={row.isActive}
-                            aria-label={
-                              row.isActive
-                                ? `Deactivate ${row.position || "Job"}`
-                                : `Activate ${row.position || "Job"}`
-                            }
-                            title={
-                              row.isActive
-                                ? "Active. Click to deactivate"
-                                : "Inactive. Click to activate"
-                            }
-                            onClick={() => askToggle(row)}
-                            className={`relative h-6 w-[38px] shrink-0 cursor-pointer rounded-full p-0.5 shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 sm:w-[42px] ${
-                              row.isActive
-                                ? "bg-gradient-to-r from-[#16834f] to-[#2fc77e]"
-                                : "bg-gradient-to-r from-[#c8323f] to-[#ed626b]"
-                            }`}
-                          >
-                            <span
-                              className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${
+                            <button
+                              type="button"
+                              title="Update requirement status and deadline"
+                              aria-label="Update requirement status and deadline"
+                              onClick={() => openStatusDialog(row)}
+                              disabled={row.id == null}
+                              className="grid h-6 w-6 cursor-pointer place-items-center rounded-md bg-gradient-to-br from-[#7c4dca] to-[#a878e8] text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Flag size={14} strokeWidth={2.2} />
+                            </button>
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={row.isActive}
+                              aria-label={
                                 row.isActive
-                                  ? "translate-x-[14px] sm:translate-x-[18px]"
-                                  : "translate-x-0"
+                                  ? `Deactivate ${displayName}`
+                                  : `Activate ${displayName}`
+                              }
+                              title={
+                                row.isActive
+                                  ? "Active. Click to deactivate"
+                                  : "Inactive. Click to activate"
+                              }
+                              onClick={() => askToggle(row)}
+                              disabled={row.id == null || busy}
+                              className={`relative h-6 w-[38px] shrink-0 cursor-pointer rounded-full p-0.5 shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[42px] ${
+                                row.isActive
+                                  ? "bg-gradient-to-r from-[#16834f] to-[#2fc77e]"
+                                  : "bg-gradient-to-r from-[#c8323f] to-[#ed626b]"
                               }`}
                             >
-                              {row.isActive ? (
-                                <UserRoundCheck
-                                  size={13}
-                                  strokeWidth={2.7}
-                                  className="text-emerald-700"
-                                />
-                              ) : (
-                                <UserRoundX
-                                  size={13}
-                                  strokeWidth={2.7}
-                                  className="text-rose-700"
-                                />
-                              )}
-                            </span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                              <span
+                                className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${
+                                  row.isActive
+                                    ? "translate-x-[14px] sm:translate-x-[18px]"
+                                    : "translate-x-0"
+                                }`}
+                              >
+                                {row.isActive ? (
+                                  <UserRoundCheck
+                                    size={13}
+                                    strokeWidth={2.7}
+                                    className="text-emerald-700"
+                                  />
+                                ) : (
+                                  <UserRoundX
+                                    size={13}
+                                    strokeWidth={2.7}
+                                    className="text-rose-700"
+                                  />
+                                )}
+                              </span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1154,16 +1191,19 @@ const handleExportExcel = async () => {
             <span>
               Showing{" "}
               <strong className="font-semibold text-[#53677f]">
-                {count ? start + 1 : 0}
+                {totalRecords ? start + 1 : 0}
               </strong>{" "}
               to{" "}
               <strong className="font-semibold text-[#53677f]">
-                {Math.min(start + pageSize, count)}
+                {Math.min(start + pageSize, totalRecords)}
               </strong>{" "}
               of{" "}
-              <strong className="font-semibold text-[#53677f]">{count}</strong>{" "}
+              <strong className="font-semibold text-[#53677f]">
+                {totalRecords}
+              </strong>{" "}
               entries
             </span>
+
             <label className="flex items-center gap-1.5">
               <span>Show:</span>
               <select
@@ -1183,25 +1223,24 @@ const handleExportExcel = async () => {
             </label>
           </div>
 
-          <nav
-            aria-label="Pagination"
-            className="flex flex-wrap items-center gap-1"
-          >
+          <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => setPage(currentPage - 1)}
-              disabled={currentPage === 1}
+              disabled={currentPage === 1 || loading}
               className={navBtn}
             >
               Previous
             </button>
+
             {pageNumbers.map((n) => (
               <button
                 key={n}
                 type="button"
                 onClick={() => setPage(n)}
+                disabled={loading}
                 aria-current={n === currentPage ? "page" : undefined}
-                className={`${pageBtn} ${
+                className={`${pageBtn} disabled:opacity-60 ${
                   n === currentPage
                     ? "bg-gradient-to-br from-[#2c6b8a] to-[#3b86a6] font-semibold text-white shadow-[0_2px_6px_rgba(44,107,138,0.45)] ring-2 ring-[#2c6b8a]/25"
                     : "border border-[#dce3eb] bg-white text-[#34445a] hover:border-[#2c6b8a] hover:bg-[#e8f1f6] hover:text-[#2c6b8a]"
@@ -1210,10 +1249,11 @@ const handleExportExcel = async () => {
                 {n}
               </button>
             ))}
+
             <button
               type="button"
               onClick={() => setPage(currentPage + 1)}
-              disabled={currentPage === totalPagesLocal}
+              disabled={currentPage === totalPages || loading}
               className={navBtn}
             >
               Next
@@ -1221,7 +1261,7 @@ const handleExportExcel = async () => {
           </nav>
         </div>
 
-        {/* STATUS DIALOG — responsive like EmployerList modals */}
+        {/* STATUS DIALOG */}
         {statusDialog && (
           <div className="fixed inset-0 z-50 grid place-items-center p-3 sm:p-4">
             <div
@@ -1234,6 +1274,7 @@ const handleExportExcel = async () => {
               className="relative max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-2xl bg-white shadow-2xl"
             >
               <div className="h-1.5 w-full bg-gradient-to-r from-[#2c6b8a] to-[#4a9bb3]" />
+
               <div className="flex items-start justify-between gap-2 border-b border-[#e2e8ee] px-4 py-3.5 sm:px-6 sm:py-4">
                 <div className="min-w-0">
                   <h2 className="text-[16px] font-bold text-[#1e2b36] sm:text-[18px]">
@@ -1334,10 +1375,18 @@ const handleExportExcel = async () => {
             isOpen
             type="confirm"
             title={`Change Status to ${confirm.next}?`}
-            message={`Are you sure you want to change the status of ${getAdminStatusRecordLabel(
-              confirm.row,
-              ["position", "organizationName"],
-            )} to ${confirm.next}?`}
+            message={
+              <>
+                Are you sure you want to change the status of{" "}
+                <strong className="font-semibold text-slate-900">
+                  {getAdminStatusRecordLabel(confirm.row, [
+                    "position",
+                    "organizationName",
+                  ])}
+                </strong>{" "}
+                to {confirm.next}?
+              </>
+            }
             showCancel
             busy={busy}
             confirmText={`Yes, Change to ${confirm.next}`}
