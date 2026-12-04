@@ -64,6 +64,7 @@ import UserManagementForm from "../pages/admin/UserManagement/UserManagementFrom
 import CreateBlog from "../pages/admin/Blogs/CreateBlog.jsx";
 
 import RoleHomeRedirect from "../components/common/RoleHomeRedirect.jsx";
+import JdApplicantList from "../pages/admin/JobDescripction/JdApplicantList.jsx";
 
 const AdminRoutes = (
   <Route element={<ProtectedRoute allowedRole="admin" />}>
@@ -96,6 +97,7 @@ const AdminRoutes = (
       <Route path="jdbyadmin/add" element={<CreateJobDescription />} />
       <Route path="jdbyadmin/:id" element={<CreateJobDescription />} />
       <Route path="jdbyadmin/:id/edit" element={<CreateJobDescription />} />
+      <Route path="jdbyadmin/:jdId/applicants" element={<JdApplicantList />} />
       {/* <Route path="/admin/job-requirements" element={<JobRequirementList />} /> */}
       <Route
         path="job-requirements/:id"

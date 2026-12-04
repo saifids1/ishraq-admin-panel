@@ -15,7 +15,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { exportListToExcel } from "../../../utils/exportToExcel";
-import  ExportExcelButton from "../../../components/common/ExportExcelButton";
+import ExportExcelButton from "../../../components/common/ExportExcelButton";
 
 import {
   getJDByAdminPagination,
@@ -31,7 +31,7 @@ import { getApiErrorMessage } from "../../../api/utils/apiHelpers";
 
 const DEFAULT_PAGE_SIZES = [10, 25, 50, 100];
 const SEARCH_DEBOUNCE_MS = 400;
-const TABLE_MIN_WIDTH = 1050; // Increased slightly to accommodate wider Job ID
+const TABLE_MIN_WIDTH = 1250; // Increased slightly to accommodate wider Job ID
 
 const COLUMNS = [
   { key: "srNo", width: "65px" },
@@ -41,6 +41,7 @@ const COLUMNS = [
   { key: "location", width: "150px" },
   { key: "position", width: "190px" },
   { key: "jobCategory", width: "180px" },
+  { key: "applicantCount", width: "150px" },
   { key: "actions", width: "120px" },
 ];
 
@@ -95,6 +96,7 @@ const toListRow = (item) => {
     jobCategory: item?.categoryName ?? "",
     isActive: isActive,
     status: statusString,
+    applicantCount: Number(item?.applicantCount ?? 0),
   };
 };
 
@@ -236,6 +238,7 @@ const JobDescriptionList = () => {
           { header: "Institute Type", key: "organizationName", width: 25 },
           { header: "Position", key: "position", width: 28 },
           { header: "Job Category", key: "jobCategory", width: 25 },
+          { header: "Applicant Count", key: "applicantCount", width: 20 },
         ],
         sheetName: "Job Descriptions",
         fileName: "job-descriptions",
@@ -521,6 +524,7 @@ const JobDescriptionList = () => {
                   <th className={thClass}>Institute Type</th>
                   <th className={thClass}>Position</th>
                   <th className={thClass}>Job Category</th>
+                  <th className={thClass}>Applicants</th>
                   <th className={stickyActionsHead}>Actions</th>
                 </tr>
               </thead>
@@ -624,6 +628,28 @@ const JobDescriptionList = () => {
                           <span className="block truncate text-slate-900">
                             {row.jobCategory || "-"}
                           </span>
+                        </td>
+
+                        <td className={`${td} text-center`}>
+                          <button
+                            type="button"
+                            disabled={!row.id}
+                            onClick={() =>
+                              navigate(
+                                `/admin/jdbyadmin/${row.id}/applicants`,
+                                {
+                                  state: {
+                                    jdCode: row.jobId,
+                                    roleName: row.position,
+                                  },
+                                },
+                              )
+                            }
+                            className="inline-flex min-w-[48px] cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#e8f1f6] px-3 py-1 text-[13px] font-bold text-[#2c6b8a] transition hover:-translate-y-0.5 hover:bg-[#2c6b8a] hover:text-white hover:shadow-md disabled:cursor-not-allowed disabled:opacity-40"
+                            title="View applicants"
+                          >
+                            {row.applicantCount}
+                          </button>
                         </td>
 
                         <td className={stickyActionsCell}>
