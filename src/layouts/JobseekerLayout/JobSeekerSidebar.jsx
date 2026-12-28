@@ -88,6 +88,12 @@ const menuItems = [
     tile: "from-violet-400 to-indigo-500",
   },
   {
+    text: "Jobs For You By Admin",
+    icon: Building2,
+    link: "/jobseeker/job-list-admin",
+    tile: "from-violet-400 to-indigo-500",
+  },
+  {
     text: "Complaints",
     icon: ShieldAlert,
     link: "/jobseeker/complaint-list",

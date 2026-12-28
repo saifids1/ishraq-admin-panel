@@ -17,6 +17,8 @@ import CreateComplaint from "../pages/jobseeker/Complaints/CreateComplaint";
 import CreateFeedback from "../pages/jobseeker/Feedback/CreateFeedback";
 import JobsForYou from "../pages/jobseeker/JobsForYou/JobsForYou";
 import JobRequiremnetDetails from "../pages/jobseeker/JobsForYou/JobDetails";
+import JobsForYouAdmin from "../pages/jobseeker/JobsForYou/JobsForYouAdmin";
+
 const JobSeekerRoutes = (
   <Route element={<ProtectedRoute allowedRole="jobseeker" />}>
     <Route path="/jobseeker" element={<JobSeekerLayout />}>
@@ -40,6 +42,8 @@ const JobSeekerRoutes = (
 
       {/* jobs */}
       <Route path="job-list" element={<JobsForYou />} />
+      <Route path="job-list-admin" element={<JobsForYouAdmin/>} />
+      {/* <Route path="job-list-admin" element={<JobsF}/> */}
       <Route path="jobs/:id" element={<JobRequiremnetDetails />} />
     </Route>
   </Route>
