@@ -2,8 +2,8 @@ import axiosInstance from "../axiosInstance";
 
 const API_BASE =
     //   process.env.REACT_APP_API_BASE_URL ||
-    // "https://ishraqhr-api.ishraqhr.com/api";
-"https://localhost:7023/api";
+    "https://ishraqhr-api.ishraqhr.com/api";
+// "https://localhost:7023/api";
 
 const DOCUMENT_BASE =
     //   process.env.REACT_APP_DOCUMENT_BASE_URL ||
