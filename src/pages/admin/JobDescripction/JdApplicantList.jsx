@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft,
   ChevronsLeft,
   ExternalLink,
   Inbox,
@@ -19,6 +18,7 @@ const COLUMNS = [
   { key: "name", width: "200px" },
   { key: "phone", width: "150px" },
   { key: "email", width: "240px" },
+  { key: "registered", width: "130px" },
   { key: "appliedOn", width: "180px" },
   { key: "resume", width: "120px" },
 ];
@@ -68,14 +68,14 @@ export default function JdApplicantList() {
         <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">
             <button
-                type="button"
-                onClick={() => navigate(-1)}
-                title="Back"
-                aria-label="Back"
-                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-xl bg-[#2f6b8a] text-white transition hover:bg-[#25566f]"
-              >
-                <ChevronsLeft size={18} strokeWidth={2} />
-              </button>
+              type="button"
+              onClick={() => navigate(-1)}
+              title="Back"
+              aria-label="Back"
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-xl bg-[#2f6b8a] text-white transition hover:bg-[#25566f]"
+            >
+              <ChevronsLeft size={18} strokeWidth={2} />
+            </button>
 
             <div>
               <h1 className="m-0 text-[22px] font-extrabold tracking-tight text-[#2c6b8a] sm:text-[24px]">
@@ -110,7 +110,7 @@ export default function JdApplicantList() {
 
         {/* TABLE */}
         <div className="overflow-auto rounded-lg border border-[#cbe1f4]">
-          <table className="w-full min-w-[1100px] table-fixed border-collapse">
+          <table className="w-full min-w-[1500px] table-fixed border-collapse">
             <colgroup>
               {COLUMNS.map((c) => (
                 <col key={c.key} style={{ width: c.width }} />
@@ -124,6 +124,7 @@ export default function JdApplicantList() {
                 <th className={thClass}>Full Name</th>
                 <th className={thClass}>Phone</th>
                 <th className={thClass}>Email</th>
+                <th className={thClass}>Registered</th>
                 <th className={thClass}>Applied On</th>
                 <th className={thClass}>Resume</th>
               </tr>
@@ -158,10 +159,21 @@ export default function JdApplicantList() {
                     <td className={`${tdClass} truncate`}>{row.fullName}</td>
                     <td className={`${tdClass} whitespace-nowrap`}>{row.phone}</td>
                     <td className={`${tdClass} truncate`}>{row.email}</td>
+                    <td className={tdClass}>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-semibold ring-1 ring-inset ${row.isRegistered
+                          ? "bg-emerald-100 text-emerald-700 ring-emerald-300"
+                          : "bg-slate-100 text-slate-700 ring-slate-300"
+                          }`}
+                      >
+                        {String(row.isRegistered).charAt(0).toUpperCase() +
+                          String(row.isRegistered).slice(1)}
+                      </span>
+                    </td>
                     <td className={`${tdClass} whitespace-nowrap`}>
                       {row.createdAt ? new Date(row.createdAt).toLocaleString() : "-"}
                     </td>
-                    <td className={tdClass}>
+                    {/* <td className={tdClass}>
                       <a
                         href={getResumeUrl(row.resumePath)}
                         target="_blank"
@@ -170,6 +182,15 @@ export default function JdApplicantList() {
                       >
                         View <ExternalLink size={14} />
                       </a>
+                    </td> */}
+                    <td className={tdClass}>
+                      
+                      <Link
+                        to={`/admin/jobseekers/${row.jobseekerId}`}
+                        className="inline-flex items-center gap-1 font-semibold text-[#138a8a] hover:underline"
+                      >
+                        View <ExternalLink size={14} />
+                      </Link>
                     </td>
                   </tr>
                 ))
