@@ -4,9 +4,9 @@ const axiosInstance = axios.create({
   //  baseURL: "https://localhost:7023/api",
 
   //  baseURL: "https://ishraqhr-api.ishraqhr.com/api",
-  //  baseURL: "https://ishraqhr-api.ishraqhr.com/api",
+   baseURL: "https://ishraqhr-api.ishraqhr.com/api",
 
-   baseURL: "/api",
+  //  baseURL: "/api",
   headers: {
     "Content-Type": "application/json",
   },

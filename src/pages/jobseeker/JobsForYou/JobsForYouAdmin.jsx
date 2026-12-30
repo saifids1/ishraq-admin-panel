@@ -423,7 +423,7 @@ const JobsForYouAdmin = () => {
                     { header: "Status", key: "status", width: 12 },
                 ],
                 rows,
-                sheetName: "Jobs Posted By Admin",
+                sheetName: "Featured Jobs",
                 fileName: `admin-jobs${search.trim() ? "-filtered" : ""}`,
             });
 
@@ -450,7 +450,7 @@ const JobsForYouAdmin = () => {
             {/* HEADER */}
             <div className="mb-2 flex flex-col items-start justify-between gap-3 xl:flex-row xl:items-center">
                 <h1 className="m-0 text-[22px] font-extrabold tracking-tight text-[#2c6b8a] sm:text-[26px]">
-                    Jobs Posted By Admin
+                    Featured Jobs
                 </h1>
 
                 <div className="flex w-full flex-wrap items-center gap-2.5 xl:w-auto">
@@ -634,7 +634,7 @@ const JobsForYouAdmin = () => {
                                             <p className="mt-1 text-[13px] text-[#60738a]">
                                                 {search.trim()
                                                     ? "Try a different keyword."
-                                                    : "Jobs posted by admin will appear here."}
+                                                    : "Featured Jobs will appear here."}
                                             </p>
                                         </td>
                                     </tr>

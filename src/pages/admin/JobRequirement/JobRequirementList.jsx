@@ -701,7 +701,7 @@ const JobRequirementList = () => {
     } catch (err) {
       setStatusError(
         getApiErrorMessage(err) ||
-          "Unable to update the requirement status and deadline.",
+        "Unable to update the requirement status and deadline.",
       );
     } finally {
       setStatusSaving(false);
@@ -720,10 +720,9 @@ const JobRequirementList = () => {
   const btnRefresh =
     "group inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#c9d5dd] bg-white px-3 text-[13px] font-semibold text-[#34445a] shadow-sm transition hover:-translate-y-0.5 hover:border-[#2c6b8a] hover:bg-[#e8f1f6] hover:text-[#2c6b8a] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0";
   const btnFilter = (active) =>
-    `group inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 ${
-      active
-        ? "border-[#2c6b8a] bg-[#e8f1f6] text-[#2c6b8a]"
-        : "border-[#c9d5dd] bg-white text-[#34445a] hover:border-[#2c6b8a] hover:bg-[#e8f1f6] hover:text-[#2c6b8a]"
+    `group inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 ${active
+      ? "border-[#2c6b8a] bg-[#e8f1f6] text-[#2c6b8a]"
+      : "border-[#c9d5dd] bg-white text-[#34445a] hover:border-[#2c6b8a] hover:bg-[#e8f1f6] hover:text-[#2c6b8a]"
     }`;
   const thClass =
     "whitespace-nowrap bg-gradient-to-r from-[#2c6b8a] to-[#3b86a6] px-2 py-2 text-left text-[12px] font-semibold tracking-wide text-white shadow-[0_3px_6px_-3px_rgba(30,43,54,0.45)] sm:px-4 sm:py-1.5 sm:text-[15px]";
@@ -787,9 +786,8 @@ const JobRequirementList = () => {
                 <RefreshCw
                   size={15}
                   strokeWidth={2.2}
-                  className={`shrink-0 transition-transform duration-500 ${
-                    refreshing ? "animate-spin" : "group-hover:rotate-90"
-                  }`}
+                  className={`shrink-0 transition-transform duration-500 ${refreshing ? "animate-spin" : "group-hover:rotate-90"
+                    }`}
                 />
                 <span className="truncate">
                   {refreshing ? "Refreshing..." : "Refresh"}
@@ -1146,18 +1144,16 @@ const JobRequirementList = () => {
                               }
                               onClick={() => askToggle(row)}
                               disabled={row.id == null || busy}
-                              className={`relative h-6 w-[38px] shrink-0 cursor-pointer rounded-full p-0.5 shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[42px] ${
-                                row.isActive
+                              className={`relative h-6 w-[38px] shrink-0 cursor-pointer rounded-full p-0.5 shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2c6b8a] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[42px] ${row.isActive
                                   ? "bg-gradient-to-r from-[#16834f] to-[#2fc77e]"
                                   : "bg-gradient-to-r from-[#c8323f] to-[#ed626b]"
-                              }`}
+                                }`}
                             >
                               <span
-                                className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${
-                                  row.isActive
+                                className={`grid h-5 w-5 place-items-center rounded-full bg-white shadow-md transition-transform duration-300 ${row.isActive
                                     ? "translate-x-[14px] sm:translate-x-[18px]"
                                     : "translate-x-0"
-                                }`}
+                                  }`}
                               >
                                 {row.isActive ? (
                                   <UserRoundCheck
@@ -1240,11 +1236,10 @@ const JobRequirementList = () => {
                 onClick={() => setPage(n)}
                 disabled={loading}
                 aria-current={n === currentPage ? "page" : undefined}
-                className={`${pageBtn} disabled:opacity-60 ${
-                  n === currentPage
+                className={`${pageBtn} disabled:opacity-60 ${n === currentPage
                     ? "bg-gradient-to-br from-[#2c6b8a] to-[#3b86a6] font-semibold text-white shadow-[0_2px_6px_rgba(44,107,138,0.45)] ring-2 ring-[#2c6b8a]/25"
                     : "border border-[#dce3eb] bg-white text-[#34445a] hover:border-[#2c6b8a] hover:bg-[#e8f1f6] hover:text-[#2c6b8a]"
-                }`}
+                  }`}
               >
                 {n}
               </button>
@@ -1304,30 +1299,50 @@ const JobRequirementList = () => {
               <div className="grid grid-cols-1 gap-4 px-4 py-4 sm:grid-cols-2 sm:gap-5 sm:px-6 sm:py-5">
                 <label className="text-sm font-medium text-slate-700">
                   Job Requirement Status
-                  <select
-                    value={statusForm.jobStatusId}
-                    onChange={(event) =>
-                      setStatusForm((current) => ({
-                        ...current,
-                        jobStatusId: event.target.value,
-                      }))
-                    }
-                    disabled={statusLoading || statusSaving}
-                    required
-                    className="mt-1.5 w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-700 outline-none transition focus:border-[#2f6b8a] focus:ring-2 focus:ring-[#2f6b8a]/10 disabled:bg-slate-50"
-                  >
-                    <option value="">
-                      {statusLoading ? "Loading statuses..." : "Select status"}
-                    </option>
-                    {jobStatuses.map((item) => (
-                      <option
-                        key={item.jS_job_status_id}
-                        value={item.jS_job_status_id}
-                      >
-                        {item.jS_name}
+
+                  <div className="relative mt-1.5">
+                    <select
+                      value={statusForm.jobStatusId}
+                      onChange={(event) =>
+                        setStatusForm((current) => ({
+                          ...current,
+                          jobStatusId: event.target.value,
+                        }))
+                      }
+                      disabled={statusLoading || statusSaving}
+                      required
+                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-10 text-sm font-normal text-slate-700 outline-none transition focus:border-[#2f6b8a] focus:ring-2 focus:ring-[#2f6b8a]/10 disabled:bg-slate-50"
+                    >
+                      <option value="">
+                        {statusLoading ? "Loading statuses..." : "Select status"}
                       </option>
-                    ))}
-                  </select>
+
+                      {jobStatuses.map((item) => (
+                        <option
+                          key={item.jS_job_status_id}
+                          value={item.jS_job_status_id}
+                        >
+                          {item.jS_name}
+                        </option>
+                      ))}
+                    </select>
+
+                    {/* Down Chevron */}
+                    <svg
+                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="m6 9 6 6 6-6"
+                      />
+                    </svg>
+                  </div>
                 </label>
 
                 <label className="text-sm font-medium text-slate-700">
@@ -1404,13 +1419,12 @@ const JobRequirementList = () => {
             className="js-toast fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1e2b36] px-4 py-3 text-[14px] font-medium text-white shadow-2xl sm:bottom-5 sm:left-auto sm:right-5 sm:text-[15px]"
           >
             <span
-              className={`grid h-5 w-5 place-items-center rounded-full ${
-                toast.tone === "ok"
+              className={`grid h-5 w-5 place-items-center rounded-full ${toast.tone === "ok"
                   ? "bg-emerald-500"
                   : toast.tone === "warn"
                     ? "bg-amber-500"
                     : "bg-rose-500"
-              }`}
+                }`}
             >
               ✓
             </span>
