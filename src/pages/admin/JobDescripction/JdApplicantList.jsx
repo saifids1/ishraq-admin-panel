@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import {
-  ChevronsLeft,
-  ExternalLink,
-  Inbox,
-  RefreshCw,
-} from "lucide-react";
+import { ChevronsLeft, ExternalLink, Inbox, RefreshCw } from "lucide-react";
 
 import {
   getApplicantsByJd,
   getResumeUrl,
 } from "../../../api/Services/jdApplicationApi";
+
+const API_BASE_URL = "https://ishraqhr-api.ishraqhr.com";
+
+const buildResumeUrl = (resumePath) => {
+  if (!resumePath) return null;
+  const path = resumePath.replace(/^\/+/, "");
+  return `${API_BASE_URL}/${encodeURI(path)}`;
+};
 
 const COLUMNS = [
   { key: "srNo", width: "70px" },
@@ -133,14 +136,22 @@ export default function JdApplicantList() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={COLUMNS.length} className="px-4 py-12 text-center">
+                  <td
+                    colSpan={COLUMNS.length}
+                    className="px-4 py-12 text-center"
+                  >
                     <span className="inline-block h-9 w-9 animate-spin rounded-full border-[3px] border-[#e8f1f6] border-t-[#2c6b8a]" />
-                    <p className="mt-3 text-sm text-[#6b7a88]">Loading applicants...</p>
+                    <p className="mt-3 text-sm text-[#6b7a88]">
+                      Loading applicants...
+                    </p>
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={COLUMNS.length} className="px-4 py-12 text-center">
+                  <td
+                    colSpan={COLUMNS.length}
+                    className="px-4 py-12 text-center"
+                  >
                     <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-[#e8f1f6] text-[#2c6b8a]">
                       <Inbox size={22} />
                     </div>
@@ -151,27 +162,37 @@ export default function JdApplicantList() {
                 </tr>
               ) : (
                 rows.map((row, index) => (
-                  <tr key={row.id} className="transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]">
+                  <tr
+                    key={row.id}
+                    className="transition-colors even:bg-[#f9fbfc] hover:bg-[#e8f1f6]"
+                  >
                     <td className={`${tdClass} tabular-nums`}>{index + 1}</td>
-                    <td className={`${tdClass} whitespace-nowrap font-semibold text-[#2c6b8a]`}>
+                    <td
+                      className={`${tdClass} whitespace-nowrap font-semibold text-[#2c6b8a]`}
+                    >
                       {row.code}
                     </td>
                     <td className={`${tdClass} truncate`}>{row.fullName}</td>
-                    <td className={`${tdClass} whitespace-nowrap`}>{row.phone}</td>
+                    <td className={`${tdClass} whitespace-nowrap`}>
+                      {row.phone}
+                    </td>
                     <td className={`${tdClass} truncate`}>{row.email}</td>
                     <td className={tdClass}>
                       <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-semibold ring-1 ring-inset ${row.isRegistered
-                          ? "bg-emerald-100 text-emerald-700 ring-emerald-300"
-                          : "bg-slate-100 text-slate-700 ring-slate-300"
-                          }`}
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-semibold ring-1 ring-inset ${
+                          row.isRegistered
+                            ? "bg-emerald-100 text-emerald-700 ring-emerald-300"
+                            : "bg-slate-100 text-slate-700 ring-slate-300"
+                        }`}
                       >
                         {String(row.isRegistered).charAt(0).toUpperCase() +
                           String(row.isRegistered).slice(1)}
                       </span>
                     </td>
                     <td className={`${tdClass} whitespace-nowrap`}>
-                      {row.createdAt ? new Date(row.createdAt).toLocaleString() : "-"}
+                      {row.createdAt
+                        ? new Date(row.createdAt).toLocaleString()
+                        : "-"}
                     </td>
                     {/* <td className={tdClass}>
                       <a
@@ -184,13 +205,25 @@ export default function JdApplicantList() {
                       </a>
                     </td> */}
                     <td className={tdClass}>
-                      
-                      <Link
-                        to={`/admin/jobseekers/${row.jobseekerId}`}
-                        className="inline-flex items-center gap-1 font-semibold text-[#138a8a] hover:underline"
-                      >
-                        View <ExternalLink size={14} />
-                      </Link>
+                      {row.isRegistered && row.jobseekerId ? (
+                        <Link
+                          to={`/admin/jobseekers/${row.jobseekerId}`}
+                          className="inline-flex items-center gap-1 font-semibold text-[#138a8a] hover:underline"
+                        >
+                          View Profile <ExternalLink size={14} />
+                        </Link>
+                      ) : buildResumeUrl(row.resumePath) ? (
+                        <a
+                          href={buildResumeUrl(row.resumePath)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[#138a8a] hover:underline"
+                        >
+                          View CV <ExternalLink size={14} />
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -200,7 +233,8 @@ export default function JdApplicantList() {
         </div>
 
         <p className="mt-3 text-[13px] text-[#60738a]">
-          Total applicants: <strong className="text-[#53677f]">{rows.length}</strong>
+          Total applicants:{" "}
+          <strong className="text-[#53677f]">{rows.length}</strong>
         </p>
       </div>
     </div>
